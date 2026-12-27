@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Category = "RM" | "PM";
@@ -203,6 +204,7 @@ export default function InventoryCatalogPage() {
               View categories and sub-categories. Password required to edit.
             </p>
           </div>
+          <Link href="/import" className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800">Import &amp; Triage</Link>
           {toast && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
               {toast}
