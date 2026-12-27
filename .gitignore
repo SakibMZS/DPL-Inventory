@@ -39,3 +39,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+streamlit_workstation/.streamlit/secrets.toml
+__pycache__/
