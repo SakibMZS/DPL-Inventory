@@ -4,7 +4,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 from reconciler import PM_SUBCATEGORIES, RM_SUBCATEGORIES, classify_item
-from supabase_master import upsert_approved_items, verify_edit_password
+from parsers import extract_master_candidates, norm_code
+from supabase_master import fetch_master_lookup, upsert_approved_items, verify_edit_password
 from ui_theme import decorate_status
 
 
@@ -240,25 +241,89 @@ def render_working_capital(rec: dict, excess_days: int) -> None:
         st.dataframe(exc_df[["Item code", "Item name", "Group", "Total stock", "Cover (days)", "Book value (BDT)"]] if not exc_df.empty else exc_df, column_config={"Total stock": st.column_config.NumberColumn(format="%,.1f"), "Cover (days)": st.column_config.NumberColumn(format="%,.0f d"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=500)
 
 
-def render_triage(candidates: pd.DataFrame) -> None:
+def render_triage(store, recompute_fn) -> None:
+    candidates = store.candidates
     st.caption("Only unseen items from Receiving (.xlsx) and On-Hand (.xls) with non-numeric names appear here. Batch-only codes are excluded.")
+
+    col_stat, col_btn = st.columns([3.5, 1.3])
+    col_stat.info(f"Supabase `inv_item_master` synced: **{len(store.master):,}** items loaded in memory.")
+    if col_btn.button("↻ Re-sync Master Now", use_container_width=True):
+        try:
+            fresh = fetch_master_lookup()
+            store.master = fresh
+            master_keys = {norm_code(k) for k in fresh.keys()}
+            cand = extract_master_candidates(store.parsed)
+            store.candidates = cand[~cand["item_code"].isin(master_keys)].reset_index(drop=True) if not cand.empty else cand
+            recompute_fn(store)
+            st.toast(f"Synced {len(fresh):,} master items from Supabase.")
+            st.rerun()
+        except Exception as e:
+            st.error(f"Supabase sync failed: {e}")
+
     if candidates.empty:
         st.success("All named items from Receiving and On-Hand are already present in Supabase inv_item_master.")
-        return
-    rows = []
-    for _, r in candidates.iterrows():
-        cat, sub = classify_item(r["item_name"], r["unit"], r["erp_category"])
-        rows.append({"approve": False, "item_code": r["item_code"], "item_name": r["item_name"], "category": cat, "sub_category": sub, "source": f"{r['source_type']} ({r['org']})"})
-    edited = st.data_editor(
-        pd.DataFrame(rows),
-        column_config={"approve": st.column_config.CheckboxColumn("Approve"), "category": st.column_config.SelectboxColumn("Category", options=["RM", "PM"]), "sub_category": st.column_config.SelectboxColumn("Sub-category", options=RM_SUBCATEGORIES + PM_SUBCATEGORIES)},
-        hide_index=True, use_container_width=True,
-    )
-    p_col, b_col = st.columns([2, 1.2])
-    pwd = p_col.text_input("EDIT_PASSWORD", type="password", label_visibility="collapsed", placeholder="Enter EDIT_PASSWORD to sync approved items")
-    if b_col.button("Upsert Approved to Supabase", type="primary", use_container_width=True):
-        if not verify_edit_password(pwd):
-            st.error("Invalid EDIT_PASSWORD.")
+    else:
+        select_all = st.checkbox(f"Select all {len(candidates)} unseen items for approval", value=False, key="triage_sel_all")
+        rows = []
+        for _, r in candidates.iterrows():
+            cat, sub = classify_item(r["item_name"], r["unit"], r["erp_category"])
+            rows.append({
+                "approve": select_all,
+                "item_code": r["item_code"],
+                "item_name": r["item_name"],
+                "category": cat,
+                "sub_category": sub,
+                "source": f"{r['source_type']} ({r['org']})",
+            })
+        edited = st.data_editor(
+            pd.DataFrame(rows),
+            column_config={
+                "approve": st.column_config.CheckboxColumn("Approve"),
+                "item_code": st.column_config.TextColumn("Item Code", disabled=True),
+                "category": st.column_config.SelectboxColumn("Category", options=["RM", "PM"], required=True),
+                "sub_category": st.column_config.SelectboxColumn("Sub-category", options=RM_SUBCATEGORIES + PM_SUBCATEGORIES, required=True),
+                "source": st.column_config.TextColumn("Source", disabled=True),
+            },
+            hide_index=True,
+            use_container_width=True,
+            key="triage_editor",
+        )
+        p_col, b_col = st.columns([2, 1.4])
+        pwd = p_col.text_input("EDIT_PASSWORD", type="password", label_visibility="collapsed", placeholder="Enter EDIT_PASSWORD to save approved items to Supabase")
+        if b_col.button("Save Approved & Refresh Analysis", type="primary", use_container_width=True):
+            approved = edited[edited["approve"]].to_dict("records")
+            if not approved:
+                st.warning("Check at least one item under 'Approve' first.")
+            elif not verify_edit_password(pwd):
+                st.error("Invalid EDIT_PASSWORD.")
+            else:
+                try:
+                    count = upsert_approved_items(approved)
+                    fresh = fetch_master_lookup()
+                    store.master = fresh
+                    master_keys = {norm_code(k) for k in fresh.keys()}
+                    cand = extract_master_candidates(store.parsed)
+                    store.candidates = cand[~cand["item_code"].isin(master_keys)].reset_index(drop=True) if not cand.empty else cand
+                    recompute_fn(store)
+                    st.toast(f"Saved {count} item(s) to Supabase and refreshed dashboard ({len(fresh):,} total master items).")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Upsert failed: {e}")
+
+    with st.expander(f"Inspect Live Supabase Master Table ({len(store.master):,} items)"):
+        if store.master:
+            m_df = pd.DataFrame([
+                {"item_code": k, "item_name": v[0], "category": v[1], "sub_category": v[2]}
+                for k, v in sorted(store.master.items())
+            ])
+            mq = st.text_input("Search master database", placeholder="Filter by code, name, or category...", key="master_search")
+            if mq.strip():
+                ql = mq.strip().lower()
+                m_df = m_df[
+                    m_df["item_code"].str.lower().str.contains(ql)
+                    | m_df["item_name"].str.lower().str.contains(ql)
+                    | m_df["sub_category"].str.lower().str.contains(ql)
+                ]
+            st.dataframe(m_df, use_container_width=True, hide_index=True, height=360)
         else:
-            count = upsert_approved_items(edited[edited["approve"]].to_dict("records"))
-            st.success(f"Upserted {count} approved item(s) to inv_item_master.")
+            st.warning("Master table is empty in memory — check Supabase connection above.")
