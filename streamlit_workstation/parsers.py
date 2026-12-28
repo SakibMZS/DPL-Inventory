@@ -16,6 +16,8 @@ class ParseResult:
     df: pd.DataFrame
     warnings: list[str]
     native_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+    native_headers: list[str] = field(default_factory=list)
+    footer_rows: list[list[str]] = field(default_factory=list)
 
 
 def raw_code(val: object) -> str:
@@ -59,6 +61,10 @@ def _slot_org(slot: str) -> str:
 
 def parse_batch_tsv(payload: bytes, slot: str) -> ParseResult:
     warnings: list[str] = []
+    first_line = payload.splitlines()[0].decode("utf-8", errors="replace").rstrip("\r\n") if payload else ""
+    raw_hdrs = [h.strip() for h in first_line.split("\t")]
+    if raw_hdrs and raw_hdrs[-1] == "":
+        raw_hdrs = raw_hdrs[:-1]
     raw_df = pd.read_csv(io.BytesIO(payload), sep="\t", dtype=str, low_memory=False)
     native = raw_df.loc[:, ~raw_df.columns.astype(str).str.startswith("Unnamed:")].copy()
     native.columns = [str(c).strip() for c in native.columns]
@@ -85,7 +91,7 @@ def parse_batch_tsv(payload: bytes, slot: str) -> ParseResult:
     })
     out["is_use"] = out["tx_type"].isin(["WIP Issue", "WIP Return"])
     out = out[out["item_code"] != ""].reset_index(drop=True)
-    return ParseResult("batch_tsv", slot, detected, "", out, warnings, native_df=native)
+    return ParseResult("batch_tsv", slot, detected, "", out, warnings, native_df=native, native_headers=raw_hdrs[:len(native.columns)])
 
 
 def parse_onhand_html_xls(payload: bytes, slot: str) -> ParseResult:
@@ -137,7 +143,13 @@ def parse_onhand_html_xls(payload: bytes, slot: str) -> ParseResult:
     })
     out = out[out["item_code"] != ""].copy()
     out["has_description"] = ~out["item_name"].apply(is_numeric_only_name)
-    return ParseResult("onhand_xls", slot, detected, banner, out.reset_index(drop=True), warnings, native_df=native)
+        footers: list[list[str]] = []
+    for extra_tbl in tables[1:]:
+        for _, frow in extra_tbl.iterrows():
+            vals = ["" if pd.isna(v) else str(v).strip() for v in frow.tolist()]
+            if any(vals):
+                footers.append(vals)
+    return ParseResult("onhand_xls", slot, detected, banner, out.reset_index(drop=True), warnings, native_df=native, footer_rows=footers)
 
 
 def parse_receiving_xlsx(payload: bytes, slot: str) -> ParseResult:

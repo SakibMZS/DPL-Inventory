@@ -238,7 +238,7 @@ st.markdown(f'<div class="p3-kpi-grid">{kpi_html}</div>', unsafe_allow_html=True
 triage_lbl = f"Master Triage ({len(store.candidates)})" if not store.candidates.empty else "Master Triage"
 tabs = st.tabs(["Overview", "Stock Cover", "Summary", "Chase List", "Daily Flow", "Working Capital", triage_lbl])
 with tabs[0]: render_overview(rec, store)
-with tabs[1]: render_stock_cover(rec["stock_cover"])
+with tabs[1]: render_stock_cover(rec["stock_cover"], rec.get("unknown_audit"))
 with tabs[2]: render_summary(rec)
 with tabs[3]: render_chase_list(rec["chase_list"])
 with tabs[4]: render_daily_flow(rec["daily_flow"])

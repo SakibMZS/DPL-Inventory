@@ -80,6 +80,10 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
     meta = reconciled.get("meta", {})
     raw_p31_c, raw_pb0_c, raw_rec_c = reconciled.get("raw_oh_p31", pd.DataFrame()), reconciled.get("raw_oh_pb0", pd.DataFrame()), reconciled.get("raw_receiving", pd.DataFrame())
     nat_p31, nat_pb0, nat_rec, nat_bat = reconciled.get("native_oh_p31", pd.DataFrame()), reconciled.get("native_oh_pb0", pd.DataFrame()), reconciled.get("native_rec", pd.DataFrame()), reconciled.get("native_bat", pd.DataFrame())
+    unknown_audit: pd.DataFrame = reconciled.get("unknown_audit", pd.DataFrame())
+    native_bat_headers: list[str] = reconciled.get("native_bat_headers", [])
+    p31_footers: list[list[str]] = reconciled.get("p31_footers", [])
+    pb0_footers: list[list[str]] = reconciled.get("pb0_footers", [])
     master_raw: dict[str, tuple[str, str, str]] = reconciled.get("master_raw", {})
     master_norm = {norm_code(k): v for k, v in master_raw.items() if norm_code(k)}
 
@@ -108,13 +112,15 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
         return str(cv or "Unknown"), str(sv or "Unknown")
 
     # 2. OnHand_P31 & OnHand_PB0 (exact 17-col Oracle format A:Q + shaded R:U)
-    def write_native_oh(ws, df_nat: pd.DataFrame, banner: str) -> int:
-        ws.write_string(0, 0, banner or "On-Hand Report", f_sub)
+    f_oh_num = wb.add_format({"num_format": "#,##0.00"})
+    def write_native_oh(ws, df_nat: pd.DataFrame, banner: str, footers: list[list[str]]) -> int:
+        ws.merge_range(0, 0, 0, 1, banner or "On-Hand Report", f_sub)
         default_oh = ["Org", "Code", "Item Name", "Category", "Last Trns DT", "Pri.UOM", "On Hand Qty", "In-Transit Qty", "RT (Sub-Inv) Pending Qty", "Total Stock Qty", "COST", "*Book Value*", "Sub-Inv", "Sec.UOM", "Factor", "Sec Qty", "Physical Stock"]
         cols = list(df_nat.columns)[:17] if not df_nat.empty else default_oh
         for c, h in enumerate(cols): ws.write(1, c, str(h), f_hdr)
         for c, h in enumerate(["Match Key", "Category", "Sub-category", "Norm Unit"], start=17): ws.write(1, c, h, f_hdr_hlp)
         num_cols = {6, 7, 8, 9, 10, 11, 14, 15, 16}
+        last_item_row = 3
         if not df_nat.empty:
             for i, row in enumerate(df_nat.itertuples(index=False), start=2):
                 er = i + 1
@@ -123,22 +129,29 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
                     if val is None or (isinstance(val, float) and pd.isna(val)): continue
                     if c in num_cols:
                         nv = pd.to_numeric(val, errors="coerce")
-                        if pd.notna(nv): ws.write_number(i, c, float(nv))
+                        if pd.notna(nv): ws.write_number(i, c, float(nv), f_oh_num)
                         else: ws.write_string(i, c, str(val))
                     else:
                         ws.write_string(i, c, str(val))
                 mk = norm_code(row[1] if len(row) > 1 else None)
-                cv, sv = _lookup_cs(mk)
-                un = norm_uom(row[5] if len(row) > 5 else "") if mk else ""
-                ws.write_formula(i, 17, _match_key_formula(f"B{er}"), f_hlp, mk)
-                ws.write_formula(i, 18, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$D$2:$D${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, cv)
-                ws.write_formula(i, 19, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$E$2:$E${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, sv)
-                ws.write_formula(i, 20, f'=IF(R{er}="","",IF(OR(UPPER(TRIM(F{er}))="KILOGRAM",UPPER(TRIM(F{er}))="KG"),"KG","PCS"))', f_hlp, un)
+                if mk:
+                    last_item_row = er
+                    cv, sv = _lookup_cs(mk)
+                    un = norm_uom(row[5] if len(row) > 5 else "")
+                    ws.write_formula(i, 17, _match_key_formula(f"B{er}"), f_hlp, mk)
+                    ws.write_formula(i, 18, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$D$2:$D${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, cv)
+                    ws.write_formula(i, 19, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$E$2:$E${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, sv)
+                    ws.write_formula(i, 20, f'=IF(R{er}="","",IF(OR(UPPER(TRIM(F{er}))="KILOGRAM",UPPER(TRIM(F{er}))="KG"),"KG","PCS"))', f_hlp, un)
+            next_r = len(df_nat) + 2
+            for frow in footers:
+                for c, fv in enumerate(frow[:17]):
+                    if fv: ws.write_string(next_r, c, fv, f_sub)
+                next_r += 1
         ws.set_column(0, 1, 18); ws.set_column(2, 3, 32); ws.set_column(4, 16, 14); ws.set_column(17, 20, 18); ws.freeze_panes(2, 3)
-        return max(3, len(df_nat) + 2)
+        return max(3, last_item_row)
 
-    p31_last = write_native_oh(ws_p31, nat_p31, str(meta.get("p31_banner") or ""))
-    pb0_last = write_native_oh(ws_pb0, nat_pb0, str(meta.get("pb0_banner") or ""))
+    p31_last = write_native_oh(ws_p31, nat_p31, str(meta.get("p31_banner") or ""), p31_footers)
+    pb0_last = write_native_oh(ws_pb0, nat_pb0, str(meta.get("pb0_banner") or ""), pb0_footers)
 
     # 3. Receiving_Raw (exact 22-col Report Details A:V + shaded W:AA)
     rec_cols = list(nat_rec.columns)[:22] if not nat_rec.empty else ["From Organization Code", "To Organization Code", "From Org", "To Org", "Creation Date", "IR Demand No", "Item Code", "Item Description", "Uom", "Factor", "Required Qty", "Issue Qty", "Pending Qty", "Subinventory", "Item Locator", "Shipment No", "ISO Creation By", "ISO Creation Date", "Requester", "Trip No", "Status", "Remarks"]
@@ -153,7 +166,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
             for c in range(min(22, len(row))):
                 val = row[c]
                 if val is None or (isinstance(val, float) and pd.isna(val)): continue
-                if c == 4 and pd.notna(dt_el[idx]): ws_rec.write_datetime(i, c, dt_el[idx].to_pydatetime(), f_dt_ts)
+                if c == 4: ws_rec.write_string(i, c, str(val))
                 elif c in {5, 9, 10, 11, 12, 15, 19}:
                     nv = pd.to_numeric(val, errors="coerce")
                     if pd.notna(nv): ws_rec.write_number(i, c, float(nv))
@@ -168,13 +181,13 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
             ws_rec.write_formula(i, 22, _match_key_formula(f"G{er}"), f_hlp, mk)
             ws_rec.write_formula(i, 23, f'=IF(W{er}="","",IFERROR(INDEX(Item_Master!$D$2:$D${mst_last},MATCH(W{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, cv)
             ws_rec.write_formula(i, 24, f'=IF(W{er}="","",IFERROR(INDEX(Item_Master!$E$2:$E${mst_last},MATCH(W{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, sv)
-            ws_rec.write_formula(i, 25, f'=IF(ISNUMBER(E{er}),INT(E{er}),"")', f_hlp_dt, day_s)
+            ws_rec.write_formula(i, 25, f'=IF(E{er}="","",IF(ISNUMBER(E{er}),INT(E{er}),IFERROR(DATE(2000+VALUE(MID(E{er},8,2)),INT((FIND(UPPER(MID(E{er},4,3)),"JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC")-1)/3)+1,VALUE(LEFT(E{er},2))),"")))', f_hlp_dt, day_s)
             ws_rec.write_formula(i, 26, f"=IF(ISNUMBER(M{er}),MAX(0,M{er}),MAX(0,N(K{er})-N(L{er})))", f_hlp_num, eff_p)
     ws_rec.set_column(0, 6, 15); ws_rec.set_column(7, 7, 34); ws_rec.set_column(8, 21, 14); ws_rec.set_column(22, 26, 17); ws_rec.freeze_panes(1, 0)
     rec_last = max(2, len(nat_rec) + 1)
 
     # 4. Batch_Raw (exact 101-col batches.xlsx format A:CW + shaded CX:DA)
-    bat_cols = list(nat_bat.columns)[:101] if not nat_bat.empty else ["Item", "Subinventory", "Locator", "Location", "Material Classification Code", "Revision", "Transfer Subinventory", "Transfer Locator", "Transfer Org", "Owning Party", "Planning Party", "Supplier", "Transaction Date", "Transaction ID", "Transaction Quantity", "Transaction UOM", "Primary Quantity", "Primary UOM", "Secondary Quantity", "Secondary UOM", "Source Type", "Source", "Transaction Type"]
+    bat_cols = (native_bat_headers[:101] if native_bat_headers else list(nat_bat.columns)[:101]) if not nat_bat.empty else ["Item", "Subinventory", "Locator", "Location", "Material Classification Code", "Revision", "Transfer Subinventory", "Transfer Locator", "Transfer Org", "Owning Party", "Planning Party", "Supplier", "Transaction Date", "Transaction ID", "Transaction Quantity", "Transaction UOM", "Primary Quantity", "Primary UOM", "Secondary Quantity", "Secondary UOM", "Source Type", "Source", "Transaction Type"]
     n_bat = len(bat_cols)
     for c, h in enumerate(bat_cols): ws_bat.write(0, c, str(h), f_hdr)
     for off, h in enumerate(["Match Key", "Category", "Sub-category", "Tx Day"]): ws_bat.write(0, n_bat + off, h, f_hdr_hlp)
@@ -205,7 +218,9 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
 
     # 5. Stock Cover (Category + Sub-category, live SUMIFS to Native Tabs)
     ws_sc.write(0, 0, "STOCK COVER — RM, PM & Unknown Items, Most Urgent First (Live Formulas)", f_title)
-    ws_sc.write(1, 0, "Linked directly to native OnHand_P31, OnHand_PB0, Receiving_Raw, Batch_Raw & Item_Master.", f_sub)
+    unk_n = len(unknown_audit)
+    sc_note = f"Linked to native input tabs & Item_Master. Note: {unk_n} unmapped item(s) not in Item_Master are analyzed separately in the Unknown Audit section below." if unk_n > 0 else "Linked directly to native OnHand_P31, OnHand_PB0, Receiving_Raw, Batch_Raw & Item_Master."
+    ws_sc.write(1, 0, sc_note, f_sub)
     for c, h in enumerate(["#", "Item code", "Item name", "Category", "Sub-category", "Unit", "Stock P31", "Stock PB0", "Total stock", "In transit", "ISO pending", "Used in period", "Daily use", "Cover (days)", "Cover incl. incoming", "Suggested order", "Book value (BDT)", "Status"]):
         ws_sc.write(2, c, h, f_hdr)
     for i, row in enumerate(sc.itertuples(index=False)):
@@ -232,6 +247,27 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
     ws_sc.conditional_format(3, 3, sc_last - 1, 4, {"type": "cell", "criteria": "==", "value": '"Unknown"', "format": wb.add_format({"bg_color": "#FEF3C7", "font_color": "#92400E", "bold": True})})
     ws_sc.set_column(0, 0, 5); ws_sc.set_column(1, 1, 14); ws_sc.set_column(2, 2, 36); ws_sc.set_column(3, 3, 11); ws_sc.set_column(4, 4, 21); ws_sc.set_column(5, 5, 8); ws_sc.set_column(6, 17, 14)
     ws_sc.freeze_panes(3, 3); ws_sc.autofilter(2, 0, sc_last - 1, 17)
+    if not unknown_audit.empty:
+        au_r = sc_last + 2
+        ws_sc.merge_range(au_r, 0, au_r, 17, f"UNMAPPED / UNKNOWN ITEMS — ANALYZED SEPARATELY ({len(unknown_audit)} items not in Item_Master)", f_sec)
+        for c, h in enumerate(["#", "Item code", "Item name", "Category", "Sub-category", "Unit", "Stock P31", "Stock PB0", "Total stock", "In transit", "ISO pending", "Used in period", "Daily use", "Cover (days)", "Cover incl. incoming", "Suggested order", "Book value (BDT)", "Status"]):
+            ws_sc.write(au_r + 1, c, h, f_hdr)
+        for j, urow in enumerate(unknown_audit.itertuples(index=False)):
+            ur = au_r + 2 + j; uer = ur + 1
+            ws_sc.write_number(ur, 0, j + 1, f_int); ws_sc.write_string(ur, 1, str(urow[0]), f_code); ws_sc.write_string(ur, 2, str(urow[1]), f_txt)
+            ws_sc.write_formula(ur, 3, f'=IFERROR(INDEX(Item_Master!$D$2:$D${mst_last},MATCH(B{uer},Item_Master!$B$2:$B${mst_last},0)),"Unknown")', f_code, "Unknown")
+            ws_sc.write_formula(ur, 4, f'=IFERROR(INDEX(Item_Master!$E$2:$E${mst_last},MATCH(B{uer},Item_Master!$B$2:$B${mst_last},0)),"Unknown")', f_code, "Unknown")
+            ws_sc.write_string(ur, 5, str(urow[4]), f_code)
+            ws_sc.write_formula(ur, 6, f"=SUMIFS(OnHand_P31!$G$3:$G${p31_last},OnHand_P31!$R$3:$R${p31_last},B{uer})", f_num, _num(urow[5]))
+            ws_sc.write_formula(ur, 7, f"=SUMIFS(OnHand_PB0!$G$3:$G${pb0_last},OnHand_PB0!$R$3:$R${pb0_last},B{uer})", f_num, _num(urow[6]))
+            ws_sc.write_formula(ur, 8, f"=G{uer}+H{uer}", f_num, _num(urow[7]))
+            ws_sc.write_formula(ur, 9, f"=SUMIFS(OnHand_P31!$H$3:$H${p31_last},OnHand_P31!$R$3:$R${p31_last},B{uer})+SUMIFS(OnHand_PB0!$H$3:$H${pb0_last},OnHand_PB0!$R$3:$R${pb0_last},B{uer})", f_num, _num(urow[8]))
+            ws_sc.write_formula(ur, 10, f"=SUMIFS(Receiving_Raw!$AA$2:$AA${rec_last},Receiving_Raw!$W$2:$W${rec_last},B{uer})", f_num, _num(urow[9]))
+            ws_sc.write_formula(ur, 11, f'=MAX(0,-SUMIFS(Batch_Raw!$O$2:$O${bat_last},Batch_Raw!${mk_l}$2:${mk_l}${bat_last},B{uer},Batch_Raw!$R$2:$R${bat_last},F{uer},Batch_Raw!$W$2:$W${bat_last},"WIP Issue")-SUMIFS(Batch_Raw!$O$2:$O${bat_last},Batch_Raw!${mk_l}$2:${mk_l}${bat_last},B{uer},Batch_Raw!$R$2:$R${bat_last},F{uer},Batch_Raw!$W$2:$W${bat_last},"WIP Return"))', f_num, _num(urow[10]))
+            ws_sc.write_formula(ur, 12, f"=IF('Control Tower'!$K$5>0,L{uer}/'Control Tower'!$K$5,0)", f_num, _num(urow[11]))
+            ws_sc.write_string(ur, 13, "", f_code); ws_sc.write_string(ur, 14, "", f_code); ws_sc.write_number(ur, 15, 0, f_int)
+            ws_sc.write_formula(ur, 16, f"=SUMIFS(OnHand_P31!$L$3:$L${p31_last},OnHand_P31!$R$3:$R${p31_last},B{uer})+SUMIFS(OnHand_PB0!$L$3:$L${pb0_last},OnHand_PB0!$R$3:$R${pb0_last},B{uer})", f_num, _num(urow[15]))
+            ws_sc.write_string(ur, 17, "UNMAPPED", f_code)
 
     # 6. Chase List
     ws_ch.write(0, 0, "CHASE LIST — Open ISO lines not yet delivered, oldest first", f_title)
@@ -293,7 +329,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
 
     # 9. Control Tower
     ws_ct.write(0, 1, "PLASTIC-3 RM & PM SUPPLY CONTROL TOWER", f_title)
-    ws_ct.write(1, 1, f"Period: {ct['Period']}   |   {ct.get('On-Hand Banner') or 'P31 + PB0'}", f_sub)
+    ws_ct.write(1, 1, f"Period: {ct['Period']}   |   {ct.get('On-Hand Banner') or 'P31 + PB0'}   |   Note: {len(unknown_audit)} unmapped item(s) analyzed separately on Stock Cover", f_sub)
     ws_ct.merge_range(3, 1, 3, 12, "SETTINGS — Edit Yellow Cells to Recalculate Workbook Live", f_sec)
     ws_ct.write(4, 1, "Critical <= days", f_lbl); ws_ct.write_number(4, 2, crit_d, f_yel)
     ws_ct.write(4, 3, "Low <= days", f_lbl); ws_ct.write_number(4, 4, low_d, f_yel)

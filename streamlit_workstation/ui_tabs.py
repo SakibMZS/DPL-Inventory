@@ -64,7 +64,7 @@ def render_overview(rec: dict, store) -> None:
         else: st.dataframe(decorate_status(pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f")}, use_container_width=True, hide_index=True)
 
 
-def render_stock_cover(sc: pd.DataFrame) -> None:
+def render_stock_cover(sc: pd.DataFrame, unknown_audit: pd.DataFrame | None = None) -> None:
     f1, f2, f3, f4, f5 = st.columns([1.0, 1.3, 1.2, 1.8, 0.9])
     cat_f = f1.multiselect("Category", sorted(sc["Category"].unique().tolist()) if not sc.empty else [], key="sc_cat")
     sub_f = f2.multiselect("Sub-category", sorted(sc["Sub-category"].unique().tolist()) if not sc.empty else [], key="sc_sub")
@@ -81,6 +81,10 @@ def render_stock_cover(sc: pd.DataFrame) -> None:
         st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
         st.download_button("Export CSV", data=view.to_csv(index=False).encode(), file_name="stock_cover.csv", use_container_width=True)
     st.dataframe(decorate_status(view), column_config={"Stock P31": st.column_config.NumberColumn(format="%,.1f"), "Stock PB0": st.column_config.NumberColumn(format="%,.1f"), "Total stock": st.column_config.NumberColumn(format="%,.1f"), "In transit": st.column_config.NumberColumn(format="%,.1f"), "ISO pending": st.column_config.NumberColumn(format="%,.1f"), "Used in period": st.column_config.NumberColumn(format="%,.1f"), "Daily use": st.column_config.NumberColumn(format="%,.2f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=60, format="%.1f d"), "Cover incl. incoming": st.column_config.NumberColumn(format="%.1f d"), "Suggested order": st.column_config.NumberColumn(format="%,.0f"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=540)
+    if unknown_audit is not None and not unknown_audit.empty:
+        st.warning(f"**{len(unknown_audit)} unmapped item(s)** not found in Supabase `inv_item_master` are excluded from RM/PM stock-out alerts and analyzed separately below.")
+        with st.expander(f"Unmapped / Unknown Items Audit ({len(unknown_audit)} items)"):
+            st.dataframe(unknown_audit[["Item code", "Item name", "Unit", "Total stock", "ISO pending", "Used in period", "Daily use", "Book value (BDT)"]], use_container_width=True, hide_index=True)
 
 
 def render_summary(rec: dict) -> None:

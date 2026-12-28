@@ -72,6 +72,9 @@ def reconcile_all(
     native_oh_pb0 = pd.concat([r.native_df for r in oh_results if r.detected_org == "PB0" and not r.native_df.empty], ignore_index=True) if any(r.detected_org == "PB0" for r in oh_results) else pd.DataFrame()
     native_rec = pd.concat([r.native_df for r in rec_results if not r.native_df.empty], ignore_index=True) if rec_results else pd.DataFrame()
     native_bat = pd.concat([r.native_df for r in bat_results if not r.native_df.empty], ignore_index=True) if bat_results else pd.DataFrame()
+    native_bat_headers = next((r.native_headers for r in bat_results if r.native_headers), list(native_bat.columns) if not native_bat.empty else [])
+    p31_footers = next((r.footer_rows for r in oh_results if r.detected_org == "P31" and r.footer_rows), [])
+    pb0_footers = next((r.footer_rows for r in oh_results if r.detected_org == "PB0" and r.footer_rows), [])
 
     oh = pd.concat([r.df for r in oh_results], ignore_index=True) if oh_results else pd.DataFrame()
     if not oh.empty:
@@ -153,11 +156,17 @@ def reconcile_all(
         })
 
     rank = {"STOCK-OUT": 1, "CRITICAL": 2, "LOW": 3, "OK": 4, "EXCESS": 5, "NO USE": 6, "ON ORDER": 7, "NIL": 8}
-    stock_cover = pd.DataFrame(records)
-    if not stock_cover.empty:
-        stock_cover["_r"] = stock_cover["Status"].map(rank).fillna(9)
-        stock_cover = stock_cover.sort_values(["_r", "Cover (days)", "Item code"], na_position="last").drop(columns=["_r"]).reset_index(drop=True)
-    status_by_code = dict(zip(stock_cover["Item code"], stock_cover["Status"])) if not stock_cover.empty else {}
+    all_cover = pd.DataFrame(records)
+    if not all_cover.empty:
+        all_cover["_r"] = all_cover["Status"].map(rank).fillna(9)
+        all_cover = all_cover.sort_values(["_r", "Cover (days)", "Item code"], na_position="last").drop(columns=["_r"]).reset_index(drop=True)
+        unknown_audit = all_cover[all_cover["Category"] == "Unknown"].reset_index(drop=True)
+        stock_cover = all_cover[all_cover["Category"] != "Unknown"].reset_index(drop=True)
+        status_by_code = dict(zip(all_cover["Item code"], all_cover["Status"]))
+    else:
+        unknown_audit = pd.DataFrame()
+        stock_cover = all_cover
+        status_by_code = {}
 
     chase_cols = ["Need-by", "Age (days)", "Org", "Category", "Sub-category", "Item code", "Description", "Required", "Delivered", "Pending", "Order number", "Cause noted", "Item status now"]
     if not rv.empty and (rv["pending"] > 0).any():
@@ -209,7 +218,7 @@ def reconcile_all(
 
     rm_sc = stock_cover[stock_cover["Category"] == "RM"] if not stock_cover.empty else pd.DataFrame()
     pm_sc = stock_cover[stock_cover["Category"] == "PM"] if not stock_cover.empty else pd.DataFrame()
-    unk_sc = stock_cover[stock_cover["Category"] == "Unknown"] if not stock_cover.empty else pd.DataFrame()
+    unk_sc = unknown_audit
     rm_stock_ton = float(rm_sc["Total stock"].sum()) / 1000.0 if not rm_sc.empty else 0.0
     rm_bv_mn = float(rm_sc["Book value (BDT)"].sum()) / 1e6 if not rm_sc.empty else 0.0
     rm_daily_ton = float(rm_sc["Daily use"].sum()) / 1000.0 if not rm_sc.empty else 0.0
@@ -248,6 +257,6 @@ def reconcile_all(
         "raw_oh_pb0": oh[oh["org"] == "PB0"].copy() if not oh.empty else pd.DataFrame(),
         "raw_receiving": rv.copy() if not rv.empty else pd.DataFrame(),
         "raw_batch_use": use_b, "native_oh_p31": native_oh_p31, "native_oh_pb0": native_oh_pb0, "native_rec": native_rec, "native_bat": native_bat,
-        "master_raw": raw_master,
+        "unknown_audit": unknown_audit, "native_bat_headers": native_bat_headers, "p31_footers": p31_footers, "pb0_footers": pb0_footers, "master_raw": raw_master,
         "meta": {"critical_days": critical_days, "low_days": low_days, "target_days": target_days, "excess_days": excess_days, "period_days": period_days, "data_start": data_start, "data_end": data_end, "as_of_date": as_of_date, "selected_date": data_end, "p31_banner": p31_banner, "pb0_banner": pb0_banner},
     }
