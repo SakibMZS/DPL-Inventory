@@ -6,26 +6,50 @@ import streamlit as st
 from parsers import extract_master_candidates, norm_code
 from reconciler import PM_SUBCATEGORIES, RM_SUBCATEGORIES, classify_item
 from supabase_master import fetch_master_lookup, upsert_approved_items, verify_edit_password
+from table_exporter import build_styled_table_xlsx
 from ui_theme import decorate_status
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _xlsx_btn(df: pd.DataFrame, label: str, title: str, filename: str, key: str, subtitle: str = "", full_width: bool = False) -> None:
+    if df is None or df.empty:
+        return
+    st.download_button(
+        label,
+        data=build_styled_table_xlsx(df, title=title, subtitle=subtitle, sheet_name=title[:31]),
+        file_name=filename,
+        mime=XLSX_MIME,
+        key=key,
+        use_container_width=full_width,
+    )
 
 
 def render_overview(rec: dict, store) -> None:
     ct, sc = rec["control_tower"], rec["stock_cover"]
+    ch, idle = rec.get("chase_list", pd.DataFrame()), rec.get("idle_stock", pd.DataFrame())
     rm_risk = sc[(sc["Category"] == "RM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
     pm_risk = sc[(sc["Category"] == "PM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
 
     c_chart, c_brief = st.columns([1.85, 1.15], gap="large")
     with c_chart:
-        st.markdown('<div class="p3-panel-head">RM Coverage Runway — Lowest Cover Active Materials (Days)</div>', unsafe_allow_html=True)
+        h_l, h_r = st.columns([2.0, 1.8])
+        h_l.markdown('<div class="p3-panel-head">RM Coverage Runway (Days of Cover)</div>', unsafe_allow_html=True)
+        mode = h_r.radio("Runway view", ["Lowest Cover (Urgent)", "Top 10 Most-Used RM"], horizontal=True, label_visibility="collapsed", key="ov_runway_mode")
         rm_act = sc[(sc["Category"] == "RM") & (sc["Daily use"] > 0)].copy() if not sc.empty else pd.DataFrame()
         if not rm_act.empty:
             rm_act["Cover (days)"] = rm_act["Cover (days)"].fillna(0.0)
             rm_act["Cover capped"] = rm_act["Cover (days)"].clip(upper=60.0)
             rm_act["Short name"] = rm_act["Item name"].str.slice(0, 34)
-            runway = rm_act.sort_values(["Cover (days)", "Daily use"], ascending=[True, False]).head(14)
+            if mode == "Top 10 Most-Used RM":
+                runway = rm_act.sort_values("Daily use", ascending=False).head(10)
+                y_enc = alt.Y("Short name:N", sort=alt.EncodingSortField(field="Daily use", order="descending"), title=None)
+            else:
+                runway = rm_act.sort_values(["Cover (days)", "Daily use"], ascending=[True, False]).head(14)
+                y_enc = alt.Y("Short name:N", sort=alt.EncodingSortField(field="Cover (days)", order="ascending"), title=None)
             bars = alt.Chart(runway).mark_bar(cornerRadiusEnd=5, height=18).encode(
                 x=alt.X("Cover capped:Q", title="Cover Days (capped at 60d)", scale=alt.Scale(domain=[0, 62])),
-                y=alt.Y("Short name:N", sort=alt.EncodingSortField(field="Cover (days)", order="ascending"), title=None),
+                y=y_enc,
                 color=alt.Color("Status:N", scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS"], range=["#DC2626", "#EA580C", "#D97706", "#16A34A", "#2563EB"]), legend=alt.Legend(orient="top", title=None)),
                 tooltip=["Item code", "Item name", "Sub-category", alt.Tooltip("Total stock:Q", format=",.1f"), alt.Tooltip("Daily use:Q", format=",.1f"), alt.Tooltip("Cover (days):Q", format=",.1f"), alt.Tooltip("Suggested order:Q", format=",.0f"), "Status"],
             )
@@ -57,12 +81,36 @@ def render_overview(rec: dict, store) -> None:
     with q_l:
         st.markdown('<div class="p3-panel-head">1. Order / Expedite Now — Raw Materials at Risk</div>', unsafe_allow_html=True)
         if rm_risk.empty: st.success("All active raw materials are above the Low cover threshold.")
-        else: st.dataframe(decorate_status(rm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Suggested order", "Status"]]), column_config={"Total stock": st.column_config.NumberColumn("Stock (KG)", format="%,.1f"), "Daily use": st.column_config.NumberColumn("Daily (KG)", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.1f"), "Suggested order": st.column_config.NumberColumn("Order Qty", format="%,.0f")}, use_container_width=True, hide_index=True)
+        else:
+            rm_exp = rm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Suggested order", "Status"]]
+            st.dataframe(decorate_status(rm_exp), column_config={"Total stock": st.column_config.NumberColumn("Stock (KG)", format="%,.1f"), "Daily use": st.column_config.NumberColumn("Daily (KG)", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.1f"), "Suggested order": st.column_config.NumberColumn("Order Qty", format="%,.0f")}, use_container_width=True, hide_index=True)
+            _xlsx_btn(rm_exp, "↓ Export RM Risk (.xlsx)", "Raw Materials at Risk", "rm_at_risk.xlsx", "dl_ov_rm", ct["Period"])
     with q_r:
         st.markdown('<div class="p3-panel-head">2. Packing Materials at Risk</div>', unsafe_allow_html=True)
         if pm_risk.empty: st.success("No packing materials below the Low cover threshold.")
-        else: st.dataframe(decorate_status(pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f")}, use_container_width=True, hide_index=True)
+        else:
+            pm_exp = pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]
+            st.dataframe(decorate_status(pm_exp), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f")}, use_container_width=True, hide_index=True)
+            _xlsx_btn(pm_exp, "↓ Export PM Risk (.xlsx)", "Packing Materials at Risk", "pm_at_risk.xlsx", "dl_ov_pm", ct["Period"])
 
+    st.divider()
+    q3, q4 = st.columns([1.25, 1.0], gap="large")
+    with q3:
+        st.markdown('<div class="p3-panel-head">3. Chase These Deliveries — Largest Pending RM ISO Lines</div>', unsafe_allow_html=True)
+        rm_ch = ch[ch["Category"] == "RM"].sort_values("Pending", ascending=False).head(10) if not ch.empty else pd.DataFrame()
+        if rm_ch.empty: st.success("No pending RM ISO deliveries to chase.")
+        else:
+            ch_exp = rm_ch[["Need-by", "Age (days)", "Org", "Description", "Pending", "Order number", "Item status now"]]
+            st.dataframe(decorate_status(ch_exp, "Item status now"), column_config={"Pending": st.column_config.NumberColumn("Pending (KG)", format="%,.1f")}, use_container_width=True, hide_index=True)
+            _xlsx_btn(ch_exp, "↓ Export Pending ISO (.xlsx)", "Largest Pending RM ISO Lines", "pending_rm_iso.xlsx", "dl_ov_ch", ct["Period"])
+    with q4:
+        st.markdown('<div class="p3-panel-head">4. Money Sitting Idle — Highest-Value Zero-Issue Items</div>', unsafe_allow_html=True)
+        top_idle = idle.head(8) if not idle.empty else pd.DataFrame()
+        if top_idle.empty: st.info("No idle stock with positive book value.")
+        else:
+            id_exp = top_idle[["Item name", "Category", "Stock", "Book value (BDT)", "Share of idle value (%)"]]
+            st.dataframe(id_exp, column_config={"Stock": st.column_config.NumberColumn(format="%,.1f"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f"), "Share of idle value (%)": st.column_config.ProgressColumn("Share", min_value=0, max_value=25, format="%.1f%%")}, use_container_width=True, hide_index=True)
+            _xlsx_btn(id_exp, "↓ Export Top Idle (.xlsx)", "Top Idle Stock Items", "top_idle_stock.xlsx", "dl_ov_id", ct["Period"])
 
 def render_stock_cover(sc: pd.DataFrame, unknown_audit: pd.DataFrame | None = None) -> None:
     f1, f2, f3, f4, f5 = st.columns([1.0, 1.3, 1.2, 1.8, 0.9])
@@ -79,23 +127,31 @@ def render_stock_cover(sc: pd.DataFrame, unknown_audit: pd.DataFrame | None = No
         view = view[view["Item code"].str.lower().str.contains(ql) | view["Item name"].str.lower().str.contains(ql)]
     with f5:
         st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
-        st.download_button("Export CSV", data=view.to_csv(index=False).encode(), file_name="stock_cover.csv", use_container_width=True)
+        _xlsx_btn(view, "↓ Export Excel", "Stock Cover", "stock_cover.xlsx", "dl_sc_xlsx", full_width=True)
     st.dataframe(decorate_status(view), column_config={"Stock P31": st.column_config.NumberColumn(format="%,.1f"), "Stock PB0": st.column_config.NumberColumn(format="%,.1f"), "Total stock": st.column_config.NumberColumn(format="%,.1f"), "In transit": st.column_config.NumberColumn(format="%,.1f"), "ISO pending": st.column_config.NumberColumn(format="%,.1f"), "Used in period": st.column_config.NumberColumn(format="%,.1f"), "Daily use": st.column_config.NumberColumn(format="%,.2f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=60, format="%.1f d"), "Cover incl. incoming": st.column_config.NumberColumn(format="%.1f d"), "Suggested order": st.column_config.NumberColumn(format="%,.0f"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=540)
     if unknown_audit is not None and not unknown_audit.empty:
         st.warning(f"**{len(unknown_audit)} unmapped item(s)** not found in Supabase `inv_item_master` are excluded from RM/PM stock-out alerts and analyzed separately below.")
         with st.expander(f"Unmapped / Unknown Items Audit ({len(unknown_audit)} items)"):
-            st.dataframe(unknown_audit[["Item code", "Item name", "Unit", "Total stock", "ISO pending", "Used in period", "Daily use", "Book value (BDT)"]], use_container_width=True, hide_index=True)
+            unk_exp = unknown_audit[["Item code", "Item name", "Unit", "Total stock", "ISO pending", "Used in period", "Daily use", "Book value (BDT)"]]
+            st.dataframe(unk_exp, use_container_width=True, hide_index=True)
+            _xlsx_btn(unk_exp, "↓ Export Unknown Audit (.xlsx)", "Unmapped Unknown Items Audit", "unknown_items_audit.xlsx", "dl_sc_unk")
 
 
 def render_summary(rec: dict) -> None:
     raw_rec, raw_p31, raw_pb0 = rec.get("raw_receiving", pd.DataFrame()), rec.get("raw_oh_p31", pd.DataFrame()), rec.get("raw_oh_pb0", pd.DataFrame())
     if not raw_rec.empty and raw_rec["need_by"].notna().any():
         avail = sorted(raw_rec["need_by"].dropna().dt.date.unique().tolist(), reverse=True)
-        d_col, _ = st.columns([1.6, 4.4])
+        d_col, _ = st.columns([1.8, 4.2])
         sel_dt = d_col.selectbox("Selected Date (Daily Receiving Breakdown)", avail, index=0, key="sum_dt")
         rec["meta"]["selected_date"] = sel_dt
         sel_ts = pd.Timestamp(sel_dt)
         st.dataframe(pd.DataFrame([{"RM Sub-category": sub, "Selected Date (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub) & (raw_rec["need_by"] == sel_ts)]["required"].sum()), 2), "MTD Required (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["required"].sum()), 2), "MTD Delivered (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["delivered"].sum()), 2), "MTD Pending (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["pending"].sum()), 2)} for sub in ("Resin / Virgin RM", "MB", "Chips / Crush / Scrap", "Filler")]), use_container_width=True, hide_index=True)
+
+        day_items = raw_rec[raw_rec["need_by"] == sel_ts].groupby(["item_code", "item_name", "category", "sub_category", "unit"], as_index=False)[["required", "delivered", "pending"]].sum().sort_values("required", ascending=False)
+        with st.expander(f"Itemized Receiving on {sel_dt} ({len(day_items)} items, sorted highest to lowest)"):
+            st.dataframe(day_items, column_config={"required": st.column_config.NumberColumn("Required", format="%,.1f"), "delivered": st.column_config.NumberColumn("Delivered", format="%,.1f"), "pending": st.column_config.NumberColumn("Pending", format="%,.1f")}, use_container_width=True, hide_index=True)
+            _xlsx_btn(day_items, "↓ Export Daily List (.xlsx)", f"Daily Receiving {sel_dt}", f"daily_receiving_{sel_dt}.xlsx", "dl_sum_day")
+
         c1, c2 = st.columns(2, gap="large")
         with c1:
             st.markdown('<div class="p3-panel-head">Top 12 Highest Receiving RM Items (KG)</div>', unsafe_allow_html=True)
@@ -104,6 +160,7 @@ def render_summary(rec: dict) -> None:
                 t12["short"] = t12["item_name"].str.slice(0, 32)
                 st.altair_chart(alt.Chart(t12).mark_bar(cornerRadiusEnd=4, color="#2563EB").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), use_container_width=True)
                 st.dataframe(t12[["item_code", "item_name", "sub_category", "required"]], use_container_width=True, hide_index=True)
+                _xlsx_btn(t12[["item_code", "item_name", "sub_category", "required"]], "↓ Export Top 12 RM (.xlsx)", "Top 12 Receiving RM Items", "top12_rm_receiving.xlsx", "dl_sum_t12")
         with c2:
             st.markdown('<div class="p3-panel-head">Top 10 Master Batch (MB) Receiving (KG)</div>', unsafe_allow_html=True)
             t10 = raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == "MB")].groupby(["item_code", "item_name"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(10)
@@ -111,6 +168,7 @@ def render_summary(rec: dict) -> None:
                 t10["short"] = t10["item_name"].str.slice(0, 32)
                 st.altair_chart(alt.Chart(t10).mark_bar(cornerRadiusEnd=4, color="#7C3AED").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), use_container_width=True)
                 st.dataframe(t10[["item_code", "item_name", "required"]], use_container_width=True, hide_index=True)
+                _xlsx_btn(t10[["item_code", "item_name", "required"]], "↓ Export Top 10 MB (.xlsx)", "Top 10 Master Batch Receiving", "top10_mb_receiving.xlsx", "dl_sum_t10")
 
     st.divider()
     st.markdown('<div class="p3-panel-head">On-Hand Stock Summary — P31 &amp; PB0 (By Category &amp; Sub-category)</div>', unsafe_allow_html=True)
@@ -119,18 +177,37 @@ def render_summary(rec: dict) -> None:
     p31_ctn = float(raw_p31[raw_p31["sub_category"] == "Carton"]["on_hand_qty"].sum()) if not raw_p31.empty else 0.0
     pb0_ctn = float(raw_pb0[raw_pb0["sub_category"] == "Carton"]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
     pb0_poly = float(raw_pb0[(raw_pb0["sub_category"] == "Poly") & (raw_pb0["unit"] == "KG")]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
-    st.dataframe(pd.DataFrame([{"Metric": "P31-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(p31_rm_t, 2)}, {"Metric": "PB0-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(pb0_rm_t, 2)}, {"Metric": "P31-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(p31_ctn, 2)}, {"Metric": "PB0-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(pb0_ctn, 2)}, {"Metric": "PB0-161-PF Poly (KG)", "UOM": "KG", "On Hand": round(pb0_poly, 2)}]), column_config={"On Hand": st.column_config.NumberColumn(format="%,.2f")}, use_container_width=True, hide_index=True)
+    s6_df = pd.DataFrame([
+        {"Metric": "P31-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(p31_rm_t, 2)},
+        {"Metric": "PB0-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(pb0_rm_t, 2)},
+        {"Metric": "P31-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(p31_ctn, 2)},
+        {"Metric": "PB0-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(pb0_ctn, 2)},
+        {"Metric": "PB0-161-PF Poly (KG)", "UOM": "KG", "On Hand": round(pb0_poly, 2)},
+    ])
+    s6_l, s6_r = st.columns([1.15, 1.0], gap="large")
+    with s6_l:
+        st.altair_chart(alt.Chart(s6_df).mark_bar(cornerRadiusEnd=4, color="#0284C7").encode(x=alt.X("On Hand:Q", title="On Hand Qty"), y=alt.Y("Metric:N", sort=None, title=None), tooltip=["Metric", "UOM", alt.Tooltip("On Hand:Q", format=",.2f")]).properties(height=215), use_container_width=True)
+    with s6_r:
+        st.dataframe(s6_df, column_config={"On Hand": st.column_config.NumberColumn(format="%,.2f")}, use_container_width=True, hide_index=True)
+        _xlsx_btn(s6_df, "↓ Export Stock Summary (.xlsx)", "On-Hand Stock Summary P31 PB0", "onhand_stock_summary.xlsx", "dl_sum_s6")
 
     oh1, oh2 = st.columns(2, gap="large")
     with oh1:
         st.markdown('<div class="p3-panel-head">On Hand P31 — Top 20 RM KG Items</div>', unsafe_allow_html=True)
         t20 = raw_p31[(raw_p31["category"] == "RM") & (raw_p31["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_p31.empty else pd.DataFrame()
-        st.dataframe(t20, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
+        if not t20.empty:
+            t20["short"] = t20["item_name"].str.slice(0, 30)
+            st.altair_chart(alt.Chart(t20).mark_bar(cornerRadiusEnd=4, color="#059669").encode(x=alt.X("on_hand_qty:Q", title="On Hand (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("on_hand_qty:Q", format=",.2f")]).properties(height=380), use_container_width=True)
+        st.dataframe(t20[["item_code", "item_name", "sub_category", "on_hand_qty"]] if not t20.empty else t20, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
+        if not t20.empty: _xlsx_btn(t20[["item_code", "item_name", "sub_category", "on_hand_qty"]], "↓ Export P31 Top 20 (.xlsx)", "On Hand P31 Top 20 RM", "onhand_p31_top20.xlsx", "dl_sum_p31")
     with oh2:
         st.markdown('<div class="p3-panel-head">On Hand PB0 — Top 20 RM KG Items</div>', unsafe_allow_html=True)
         t20b = raw_pb0[(raw_pb0["category"] == "RM") & (raw_pb0["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_pb0.empty else pd.DataFrame()
-        st.dataframe(t20b, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
-
+        if not t20b.empty:
+            t20b["short"] = t20b["item_name"].str.slice(0, 30)
+            st.altair_chart(alt.Chart(t20b).mark_bar(cornerRadiusEnd=4, color="#0D9488").encode(x=alt.X("on_hand_qty:Q", title="On Hand (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("on_hand_qty:Q", format=",.2f")]).properties(height=380), use_container_width=True)
+        st.dataframe(t20b[["item_code", "item_name", "sub_category", "on_hand_qty"]] if not t20b.empty else t20b, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
+        if not t20b.empty: _xlsx_btn(t20b[["item_code", "item_name", "sub_category", "on_hand_qty"]], "↓ Export PB0 Top 20 (.xlsx)", "On Hand PB0 Top 20 RM", "onhand_pb0_top20.xlsx", "dl_sum_pb0")
 
 def render_chase_list(ch: pd.DataFrame) -> None:
     cf1, cf2, cf3, cf4 = st.columns([1.0, 1.1, 1.3, 1.0])
@@ -143,7 +220,7 @@ def render_chase_list(ch: pd.DataFrame) -> None:
     if sub_f: view = view[view["Sub-category"].isin(sub_f)]
     with cf4:
         st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
-        st.download_button("Export CSV", data=view.to_csv(index=False).encode(), file_name="chase_list.csv", use_container_width=True)
+        _xlsx_btn(view, "↓ Export Excel", "Chase List — Open ISO", "chase_list.xlsx", "dl_ch_xlsx", full_width=True)
     st.dataframe(
         decorate_status(view, "Item status now"),
         column_config={"Required": st.column_config.NumberColumn(format="%,.1f"), "Delivered": st.column_config.NumberColumn(format="%,.1f"), "Pending": st.column_config.NumberColumn(format="%,.1f")},
@@ -154,17 +231,19 @@ def render_chase_list(ch: pd.DataFrame) -> None:
 def render_daily_flow(dflow: pd.DataFrame) -> None:
     if not dflow.empty:
         melted = dflow.melt(id_vars=["Date"], value_vars=["Delivered", "Consumed"], var_name="Flow", value_name="KG")
-        st.altair_chart(
-            alt.Chart(melted).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
-                x=alt.X("Date:N", title="Date"), xOffset="Flow:N", y=alt.Y("KG:Q", title="Kilograms (KG)"),
-                color=alt.Color("Flow:N", scale=alt.Scale(domain=["Delivered", "Consumed"], range=["#2563EB", "#F97316"])),
-                tooltip=["Date", "Flow", alt.Tooltip("KG:Q", format=",.1f")],
-            ).properties(height=340),
-            use_container_width=True,
+        bars = alt.Chart(melted).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+            x=alt.X("Date:N", title="Date"), xOffset="Flow:N", y=alt.Y("KG:Q", title="Kilograms (KG)"),
+            color=alt.Color("Flow:N", scale=alt.Scale(domain=["Delivered", "Consumed"], range=["#2563EB", "#F97316"]), legend=alt.Legend(orient="top", title=None)),
+            tooltip=["Date", "Flow", alt.Tooltip("KG:Q", format=",.1f")],
         )
+        req_line = alt.Chart(dflow).mark_line(color="#0F172A", strokeWidth=2.2, point=True).encode(
+            x=alt.X("Date:N"), y=alt.Y("Required:Q"),
+            tooltip=["Date", alt.Tooltip("Required:Q", title="Required (KG)", format=",.1f")],
+        )
+        st.caption("Blue = Delivered · Orange = Batch Consumed · Dark Line = ISO Required (KG)")
+        st.altair_chart((bars + req_line).properties(height=350), use_container_width=True)
     st.dataframe(dflow, column_config={c: st.column_config.NumberColumn(format="%,.1f") for c in ["Required", "Delivered", "Pending", "Consumed", "Net (delivered - consumed)"]}, use_container_width=True, hide_index=True)
-    st.download_button("Export Daily Flow (.csv)", data=dflow.to_csv(index=False).encode(), file_name="daily_flow.csv")
-
+    _xlsx_btn(dflow, "↓ Export Daily Flow (.xlsx)", "Daily RM Flow (KG)", "daily_flow.xlsx", "dl_df_xlsx")
 
 def render_working_capital(rec: dict, excess_days: int) -> None:
     ct, sc, idle = rec["control_tower"], rec["stock_cover"], rec["idle_stock"]
@@ -172,11 +251,13 @@ def render_working_capital(rec: dict, excess_days: int) -> None:
     with wc_l:
         st.markdown(f'<div class="p3-panel-head">Idle Stock — Zero Issue ({len(idle)} items · BDT {ct["Idle Stock Value (BDT MN)"]:.2f}M)</div>', unsafe_allow_html=True)
         st.dataframe(idle, column_config={"Stock": st.column_config.NumberColumn(format="%,.1f"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f"), "Share of idle value (%)": st.column_config.ProgressColumn("Idle Share", min_value=0, max_value=25, format="%.2f%%")}, use_container_width=True, hide_index=True, height=500)
-        st.download_button("Export Idle Stock (.csv)", data=idle.to_csv(index=False).encode(), file_name="idle_stock.csv")
+        _xlsx_btn(idle, "↓ Export Idle Stock (.xlsx)", "Idle Stock — Zero Issue", "idle_stock.xlsx", "dl_id_xlsx", ct["Period"])
     with wc_r:
         exc_df = sc[sc["Status"] == "EXCESS"].sort_values("Book value (BDT)", ascending=False) if not sc.empty else pd.DataFrame()
         st.markdown(f'<div class="p3-panel-head">Excess Cover — Above {excess_days}d ({len(exc_df)} items · BDT {ct["Excess Cover (BDT MN)"]:.2f}M)</div>', unsafe_allow_html=True)
-        st.dataframe(exc_df[["Item code", "Item name", "Category", "Sub-category", "Total stock", "Cover (days)", "Book value (BDT)"]] if not exc_df.empty else exc_df, column_config={"Total stock": st.column_config.NumberColumn(format="%,.1f"), "Cover (days)": st.column_config.NumberColumn(format="%,.0f d"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=500)
+        exc_view = exc_df[["Item code", "Item name", "Category", "Sub-category", "Total stock", "Cover (days)", "Book value (BDT)"]] if not exc_df.empty else exc_df
+        st.dataframe(exc_view, column_config={"Total stock": st.column_config.NumberColumn(format="%,.1f"), "Cover (days)": st.column_config.NumberColumn(format="%,.0f d"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=500)
+        _xlsx_btn(exc_view, "↓ Export Excess Cover (.xlsx)", f"Excess Cover Above {excess_days}d", "excess_cover.xlsx", "dl_exc_xlsx", ct["Period"])
 
 
 def _refresh_after_sync(store, recompute_fn) -> int:
