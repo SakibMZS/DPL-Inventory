@@ -3,21 +3,21 @@ from __future__ import annotations
 import altair as alt
 import pandas as pd
 import streamlit as st
-from reconciler import PM_SUBCATEGORIES, RM_SUBCATEGORIES, classify_item
 from parsers import extract_master_candidates, norm_code
+from reconciler import PM_SUBCATEGORIES, RM_SUBCATEGORIES, classify_item
 from supabase_master import fetch_master_lookup, upsert_approved_items, verify_edit_password
 from ui_theme import decorate_status
 
 
 def render_overview(rec: dict, store) -> None:
     ct, sc = rec["control_tower"], rec["stock_cover"]
-    rm_risk = sc[sc["Group"].str.startswith("RM", na=False) & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
-    pm_risk = sc[(sc["Group"] == "PM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
+    rm_risk = sc[(sc["Category"] == "RM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
+    pm_risk = sc[(sc["Category"] == "PM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
 
     c_chart, c_brief = st.columns([1.85, 1.15], gap="large")
     with c_chart:
         st.markdown('<div class="p3-panel-head">RM Coverage Runway — Lowest Cover Active Materials (Days)</div>', unsafe_allow_html=True)
-        rm_act = sc[sc["Group"].str.startswith("RM", na=False) & (sc["Daily use"] > 0)].copy() if not sc.empty else pd.DataFrame()
+        rm_act = sc[(sc["Category"] == "RM") & (sc["Daily use"] > 0)].copy() if not sc.empty else pd.DataFrame()
         if not rm_act.empty:
             rm_act["Cover (days)"] = rm_act["Cover (days)"].fillna(0.0)
             rm_act["Cover capped"] = rm_act["Cover (days)"].clip(upper=60.0)
@@ -26,12 +26,8 @@ def render_overview(rec: dict, store) -> None:
             bars = alt.Chart(runway).mark_bar(cornerRadiusEnd=5, height=18).encode(
                 x=alt.X("Cover capped:Q", title="Cover Days (capped at 60d)", scale=alt.Scale(domain=[0, 62])),
                 y=alt.Y("Short name:N", sort=alt.EncodingSortField(field="Cover (days)", order="ascending"), title=None),
-                color=alt.Color(
-                    "Status:N",
-                    scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS"], range=["#DC2626", "#EA580C", "#D97706", "#16A34A", "#2563EB"]),
-                    legend=alt.Legend(orient="top", title=None),
-                ),
-                tooltip=["Item code", "Item name", alt.Tooltip("Total stock:Q", format=",.1f"), alt.Tooltip("Daily use:Q", format=",.1f"), alt.Tooltip("Cover (days):Q", format=",.1f"), alt.Tooltip("Suggested order:Q", format=",.0f"), "Status"],
+                color=alt.Color("Status:N", scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS"], range=["#DC2626", "#EA580C", "#D97706", "#16A34A", "#2563EB"]), legend=alt.Legend(orient="top", title=None)),
+                tooltip=["Item code", "Item name", "Sub-category", alt.Tooltip("Total stock:Q", format=",.1f"), alt.Tooltip("Daily use:Q", format=",.1f"), alt.Tooltip("Cover (days):Q", format=",.1f"), alt.Tooltip("Suggested order:Q", format=",.0f"), "Status"],
             )
             rules = alt.Chart(pd.DataFrame({"Threshold": [store.crit_days, store.low_days, store.target_days]})).mark_rule(strokeDash=[4, 4], color="#475569", strokeWidth=1.2).encode(x="Threshold:Q")
             st.altair_chart((bars + rules).properties(height=340), use_container_width=True)
@@ -50,167 +46,105 @@ def render_overview(rec: dict, store) -> None:
             f"• Tied-Up Capital: Idle BDT {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']} items) | Excess BDT {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']} items)"
         )
         st.markdown(f'<div class="p3-brief">{brief.replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
-        with st.expander("Copy Plain Text for WhatsApp / Email"):
-            st.code(brief, language=None)
-
+        with st.expander("Copy Plain Text for WhatsApp / Email"): st.code(brief, language=None)
         if not sc.empty:
             st.markdown('<div class="p3-panel-head" style="margin-top:0.8rem;">Catalog Status Mix</div>', unsafe_allow_html=True)
-            mix = sc["Status"].value_counts().reset_index()
-            mix.columns = ["Status", "Items"]
-            st.altair_chart(
-                alt.Chart(mix).mark_bar(cornerRadiusEnd=4, height=16).encode(
-                    x=alt.X("Items:Q", title=None),
-                    y=alt.Y("Status:N", sort="-x", title=None),
-                    color=alt.Color("Status:N", scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS", "NO USE", "ON ORDER", "NIL"], range=["#DC2626", "#EA580C", "#D97706", "#16A34A", "#2563EB", "#94A3B8", "#7C3AED", "#334155"]), legend=None),
-                    tooltip=["Status", "Items"],
-                ).properties(height=165),
-                use_container_width=True,
-            )
+            mix = sc["Status"].value_counts().reset_index(); mix.columns = ["Status", "Items"]
+            st.altair_chart(alt.Chart(mix).mark_bar(cornerRadiusEnd=4, height=16).encode(x=alt.X("Items:Q", title=None), y=alt.Y("Status:N", sort="-x", title=None), color=alt.Color("Status:N", scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS", "NO USE", "ON ORDER", "NIL"], range=["#DC2626", "#EA580C", "#D97706", "#16A34A", "#2563EB", "#94A3B8", "#7C3AED", "#334155"]), legend=None), tooltip=["Status", "Items"]).properties(height=165), use_container_width=True)
 
     st.divider()
     q_l, q_r = st.columns([1.35, 1.0], gap="large")
     with q_l:
         st.markdown('<div class="p3-panel-head">1. Order / Expedite Now — Raw Materials at Risk</div>', unsafe_allow_html=True)
-        if rm_risk.empty:
-            st.success("All active raw materials are above the Low cover threshold.")
-        else:
-            st.dataframe(
-                decorate_status(rm_risk[["Item code", "Item name", "Group", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Suggested order", "Status"]]),
-                column_config={
-                    "Total stock": st.column_config.NumberColumn("Stock (KG)", format="%,.1f"),
-                    "Daily use": st.column_config.NumberColumn("Daily (KG)", format="%,.1f"),
-                    "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"),
-                    "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.1f"),
-                    "Suggested order": st.column_config.NumberColumn("Order Qty", format="%,.0f"),
-                },
-                use_container_width=True, hide_index=True,
-            )
+        if rm_risk.empty: st.success("All active raw materials are above the Low cover threshold.")
+        else: st.dataframe(decorate_status(rm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Suggested order", "Status"]]), column_config={"Total stock": st.column_config.NumberColumn("Stock (KG)", format="%,.1f"), "Daily use": st.column_config.NumberColumn("Daily (KG)", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.1f"), "Suggested order": st.column_config.NumberColumn("Order Qty", format="%,.0f")}, use_container_width=True, hide_index=True)
     with q_r:
         st.markdown('<div class="p3-panel-head">2. Packing Materials at Risk</div>', unsafe_allow_html=True)
-        if pm_risk.empty:
-            st.success("No packing materials below the Low cover threshold.")
-        else:
-            st.dataframe(
-                decorate_status(pm_risk[["Item code", "Item name", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]),
-                column_config={
-                    "Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"),
-                    "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"),
-                    "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"),
-                    "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f"),
-                },
-                use_container_width=True, hide_index=True,
-            )
+        if pm_risk.empty: st.success("No packing materials below the Low cover threshold.")
+        else: st.dataframe(decorate_status(pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f")}, use_container_width=True, hide_index=True)
 
 
 def render_stock_cover(sc: pd.DataFrame) -> None:
-    f1, f2, f3, f4 = st.columns([1.2, 1.4, 2.2, 1.0])
-    grp_f = f1.multiselect("Group", sorted(sc["Group"].unique().tolist()) if not sc.empty else [], key="sc_grp")
-    st_f = f2.multiselect("Status", sorted(sc["Status"].unique().tolist()) if not sc.empty else [], key="sc_status")
-    q = f3.text_input("Search code or description", placeholder="e.g. PP HP, 862121, CTN...")
+    f1, f2, f3, f4, f5 = st.columns([1.0, 1.3, 1.2, 1.8, 0.9])
+    cat_f = f1.multiselect("Category", sorted(sc["Category"].unique().tolist()) if not sc.empty else [], key="sc_cat")
+    sub_f = f2.multiselect("Sub-category", sorted(sc["Sub-category"].unique().tolist()) if not sc.empty else [], key="sc_sub")
+    st_f = f3.multiselect("Status", sorted(sc["Status"].unique().tolist()) if not sc.empty else [], key="sc_status")
+    q = f4.text_input("Search code or description", placeholder="e.g. PP HP, 862121, CTN...", key="sc_q")
     view = sc.copy()
-    if grp_f: view = view[view["Group"].isin(grp_f)]
+    if cat_f: view = view[view["Category"].isin(cat_f)]
+    if sub_f: view = view[view["Sub-category"].isin(sub_f)]
     if st_f: view = view[view["Status"].isin(st_f)]
     if q.strip():
         ql = q.strip().lower()
         view = view[view["Item code"].str.lower().str.contains(ql) | view["Item name"].str.lower().str.contains(ql)]
-    with f4:
+    with f5:
         st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
         st.download_button("Export CSV", data=view.to_csv(index=False).encode(), file_name="stock_cover.csv", use_container_width=True)
-    st.dataframe(
-        decorate_status(view),
-        column_config={
-            "Stock P31": st.column_config.NumberColumn(format="%,.1f"),
-            "Stock PB0": st.column_config.NumberColumn(format="%,.1f"),
-            "Total stock": st.column_config.NumberColumn(format="%,.1f"),
-            "In transit": st.column_config.NumberColumn(format="%,.1f"),
-            "ISO pending": st.column_config.NumberColumn(format="%,.1f"),
-            "Used in period": st.column_config.NumberColumn(format="%,.1f"),
-            "Daily use": st.column_config.NumberColumn(format="%,.2f"),
-            "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=60, format="%.1f d"),
-            "Cover incl. incoming": st.column_config.NumberColumn(format="%.1f d"),
-            "Suggested order": st.column_config.NumberColumn(format="%,.0f"),
-            "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f"),
-        },
-        use_container_width=True, hide_index=True, height=540,
-    )
+    st.dataframe(decorate_status(view), column_config={"Stock P31": st.column_config.NumberColumn(format="%,.1f"), "Stock PB0": st.column_config.NumberColumn(format="%,.1f"), "Total stock": st.column_config.NumberColumn(format="%,.1f"), "In transit": st.column_config.NumberColumn(format="%,.1f"), "ISO pending": st.column_config.NumberColumn(format="%,.1f"), "Used in period": st.column_config.NumberColumn(format="%,.1f"), "Daily use": st.column_config.NumberColumn(format="%,.2f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=60, format="%.1f d"), "Cover incl. incoming": st.column_config.NumberColumn(format="%.1f d"), "Suggested order": st.column_config.NumberColumn(format="%,.0f"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=540)
 
 
 def render_summary(rec: dict) -> None:
-    raw_rec = rec.get("raw_receiving", pd.DataFrame())
-    raw_p31 = rec.get("raw_oh_p31", pd.DataFrame())
-    raw_pb0 = rec.get("raw_oh_pb0", pd.DataFrame())
+    raw_rec, raw_p31, raw_pb0 = rec.get("raw_receiving", pd.DataFrame()), rec.get("raw_oh_p31", pd.DataFrame()), rec.get("raw_oh_pb0", pd.DataFrame())
     if not raw_rec.empty and raw_rec["need_by"].notna().any():
         avail = sorted(raw_rec["need_by"].dropna().dt.date.unique().tolist(), reverse=True)
         d_col, _ = st.columns([1.6, 4.4])
-        sel_dt = d_col.selectbox("Selected Date (Daily Receiving Breakdown)", avail, index=0)
+        sel_dt = d_col.selectbox("Selected Date (Daily Receiving Breakdown)", avail, index=0, key="sum_dt")
         rec["meta"]["selected_date"] = sel_dt
         sel_ts = pd.Timestamp(sel_dt)
-        s1 = [
-            {
-                "Category": g,
-                "Selected Date (KG)": round(float(raw_rec[(raw_rec["group"] == g) & (raw_rec["need_by"] == sel_ts)]["required"].sum()), 2),
-                "MTD Required (KG)": round(float(raw_rec[raw_rec["group"] == g]["required"].sum()), 2),
-                "MTD Delivered (KG)": round(float(raw_rec[raw_rec["group"] == g]["delivered"].sum()), 2),
-                "MTD Pending (KG)": round(float(raw_rec[raw_rec["group"] == g]["pending"].sum()), 2),
-            }
-            for g in ("RM RW", "RM MB")
-        ]
-        st.dataframe(pd.DataFrame(s1), use_container_width=True, hide_index=True)
-
+        st.dataframe(pd.DataFrame([{"RM Sub-category": sub, "Selected Date (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub) & (raw_rec["need_by"] == sel_ts)]["required"].sum()), 2), "MTD Required (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["required"].sum()), 2), "MTD Delivered (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["delivered"].sum()), 2), "MTD Pending (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["pending"].sum()), 2)} for sub in ("Resin / Virgin RM", "MB", "Chips / Crush / Scrap", "Filler")]), use_container_width=True, hide_index=True)
         c1, c2 = st.columns(2, gap="large")
         with c1:
             st.markdown('<div class="p3-panel-head">Top 12 Highest Receiving RM Items (KG)</div>', unsafe_allow_html=True)
-            t12 = raw_rec[raw_rec["group"].str.startswith("RM", na=False)].groupby(["item_code", "item_name", "group"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(12)
+            t12 = raw_rec[raw_rec["category"] == "RM"].groupby(["item_code", "item_name", "sub_category"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(12)
             if not t12.empty:
                 t12["short"] = t12["item_name"].str.slice(0, 32)
-                st.altair_chart(alt.Chart(t12).mark_bar(cornerRadiusEnd=4, color="#2563EB").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "group", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), use_container_width=True)
-                st.dataframe(t12[["item_code", "item_name", "group", "required"]], use_container_width=True, hide_index=True)
+                st.altair_chart(alt.Chart(t12).mark_bar(cornerRadiusEnd=4, color="#2563EB").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), use_container_width=True)
+                st.dataframe(t12[["item_code", "item_name", "sub_category", "required"]], use_container_width=True, hide_index=True)
         with c2:
-            st.markdown('<div class="p3-panel-head">Top 10 Master Batch (RM MB) Receiving (KG)</div>', unsafe_allow_html=True)
-            t10 = raw_rec[raw_rec["group"] == "RM MB"].groupby(["item_code", "item_name"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(10)
+            st.markdown('<div class="p3-panel-head">Top 10 Master Batch (MB) Receiving (KG)</div>', unsafe_allow_html=True)
+            t10 = raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == "MB")].groupby(["item_code", "item_name"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(10)
             if not t10.empty:
                 t10["short"] = t10["item_name"].str.slice(0, 32)
                 st.altair_chart(alt.Chart(t10).mark_bar(cornerRadiusEnd=4, color="#7C3AED").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), use_container_width=True)
                 st.dataframe(t10[["item_code", "item_name", "required"]], use_container_width=True, hide_index=True)
 
     st.divider()
-    st.markdown('<div class="p3-panel-head">On-Hand Stock Summary — P31 &amp; PB0 (RM Ton, CTN Pcs, Poly KG)</div>', unsafe_allow_html=True)
-    p31_rm_t = float(raw_p31[raw_p31["unit"] == "KG"]["on_hand_qty"].sum()) / 1000.0 if not raw_p31.empty else 0.0
-    pb0_poly_m = (raw_pb0["unit"] == "KG") & raw_pb0["item_name"].str.contains("POLY", case=False, na=False) if not raw_pb0.empty else pd.Series(dtype=bool)
-    pb0_rm_t = float(raw_pb0[(raw_pb0["unit"] == "KG") & ~pb0_poly_m]["on_hand_qty"].sum()) / 1000.0 if not raw_pb0.empty else 0.0
-    p31_ctn = float(raw_p31[raw_p31["item_name"].str.contains("CTN", case=False, na=False)]["on_hand_qty"].sum()) if not raw_p31.empty else 0.0
-    pb0_ctn = float(raw_pb0[raw_pb0["item_name"].str.contains("CTN", case=False, na=False)]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
-    pb0_poly = float(raw_pb0[pb0_poly_m]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
-    st.dataframe(pd.DataFrame([
-        {"Metric": "P31-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(p31_rm_t, 2)},
-        {"Metric": "PB0-161-PF RM (Ton, excl. Poly)", "UOM": "Ton", "On Hand": round(pb0_rm_t, 2)},
-        {"Metric": "P31-161-PF CTN (Pcs)", "UOM": "Pcs", "On Hand": round(p31_ctn, 2)},
-        {"Metric": "PB0-161-PF CTN (Pcs)", "UOM": "Pcs", "On Hand": round(pb0_ctn, 2)},
-        {"Metric": "PB0-161-PF Total Poly (KG)", "UOM": "KG", "On Hand": round(pb0_poly, 2)},
-    ]), column_config={"On Hand": st.column_config.NumberColumn(format="%,.2f")}, use_container_width=True, hide_index=True)
+    st.markdown('<div class="p3-panel-head">On-Hand Stock Summary — P31 &amp; PB0 (By Category &amp; Sub-category)</div>', unsafe_allow_html=True)
+    p31_rm_t = float(raw_p31[(raw_p31["category"] == "RM") & (raw_p31["unit"] == "KG")]["on_hand_qty"].sum()) / 1000.0 if not raw_p31.empty else 0.0
+    pb0_rm_t = float(raw_pb0[(raw_pb0["category"] == "RM") & (raw_pb0["unit"] == "KG")]["on_hand_qty"].sum()) / 1000.0 if not raw_pb0.empty else 0.0
+    p31_ctn = float(raw_p31[raw_p31["sub_category"] == "Carton"]["on_hand_qty"].sum()) if not raw_p31.empty else 0.0
+    pb0_ctn = float(raw_pb0[raw_pb0["sub_category"] == "Carton"]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
+    pb0_poly = float(raw_pb0[(raw_pb0["sub_category"] == "Poly") & (raw_pb0["unit"] == "KG")]["on_hand_qty"].sum()) if not raw_pb0.empty else 0.0
+    st.dataframe(pd.DataFrame([{"Metric": "P31-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(p31_rm_t, 2)}, {"Metric": "PB0-161-PF RM (Ton)", "UOM": "Ton", "On Hand": round(pb0_rm_t, 2)}, {"Metric": "P31-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(p31_ctn, 2)}, {"Metric": "PB0-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(pb0_ctn, 2)}, {"Metric": "PB0-161-PF Poly (KG)", "UOM": "KG", "On Hand": round(pb0_poly, 2)}]), column_config={"On Hand": st.column_config.NumberColumn(format="%,.2f")}, use_container_width=True, hide_index=True)
 
     oh1, oh2 = st.columns(2, gap="large")
     with oh1:
-        st.markdown('<div class="p3-panel-head">On Hand P31 — Top 20 KG Items</div>', unsafe_allow_html=True)
-        t20 = raw_p31[raw_p31["unit"] == "KG"].groupby(["item_code", "item_name"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_p31.empty else pd.DataFrame()
+        st.markdown('<div class="p3-panel-head">On Hand P31 — Top 20 RM KG Items</div>', unsafe_allow_html=True)
+        t20 = raw_p31[(raw_p31["category"] == "RM") & (raw_p31["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_p31.empty else pd.DataFrame()
         st.dataframe(t20, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
     with oh2:
-        st.markdown('<div class="p3-panel-head">On Hand PB0 — Top 20 KG Items</div>', unsafe_allow_html=True)
-        t20b = raw_pb0[raw_pb0["unit"] == "KG"].groupby(["item_code", "item_name"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_pb0.empty else pd.DataFrame()
+        st.markdown('<div class="p3-panel-head">On Hand PB0 — Top 20 RM KG Items</div>', unsafe_allow_html=True)
+        t20b = raw_pb0[(raw_pb0["category"] == "RM") & (raw_pb0["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_pb0.empty else pd.DataFrame()
         st.dataframe(t20b, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
 
 
 def render_chase_list(ch: pd.DataFrame) -> None:
-    cf1, cf2, cf3 = st.columns([1.2, 1.2, 1.0])
+    cf1, cf2, cf3, cf4 = st.columns([1.0, 1.1, 1.3, 1.0])
     org_f = cf1.multiselect("Org", sorted(ch["Org"].unique().tolist()) if not ch.empty else [], key="ch_org")
-    grp_f = cf2.multiselect("Group", sorted(ch["Group"].unique().tolist()) if not ch.empty else [], key="ch_grp")
+    cat_f = cf2.multiselect("Category", sorted(ch["Category"].unique().tolist()) if not ch.empty else [], key="ch_cat")
+    sub_f = cf3.multiselect("Sub-category", sorted(ch["Sub-category"].unique().tolist()) if not ch.empty else [], key="ch_sub")
     view = ch.copy()
     if org_f: view = view[view["Org"].isin(org_f)]
-    if grp_f: view = view[view["Group"].isin(grp_f)]
-    with cf3:
+    if cat_f: view = view[view["Category"].isin(cat_f)]
+    if sub_f: view = view[view["Sub-category"].isin(sub_f)]
+    with cf4:
         st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
         st.download_button("Export CSV", data=view.to_csv(index=False).encode(), file_name="chase_list.csv", use_container_width=True)
-    st.dataframe(decorate_status(view, "Item status now"), column_config={"Required": st.column_config.NumberColumn(format="%,.1f"), "Delivered": st.column_config.NumberColumn(format="%,.1f"), "Pending": st.column_config.NumberColumn(format="%,.1f")}, use_container_width=True, hide_index=True, height=500)
+    st.dataframe(
+        decorate_status(view, "Item status now"),
+        column_config={"Required": st.column_config.NumberColumn(format="%,.1f"), "Delivered": st.column_config.NumberColumn(format="%,.1f"), "Pending": st.column_config.NumberColumn(format="%,.1f")},
+        use_container_width=True, hide_index=True, height=500,
+    )
 
 
 def render_daily_flow(dflow: pd.DataFrame) -> None:
@@ -238,7 +172,17 @@ def render_working_capital(rec: dict, excess_days: int) -> None:
     with wc_r:
         exc_df = sc[sc["Status"] == "EXCESS"].sort_values("Book value (BDT)", ascending=False) if not sc.empty else pd.DataFrame()
         st.markdown(f'<div class="p3-panel-head">Excess Cover — Above {excess_days}d ({len(exc_df)} items · BDT {ct["Excess Cover (BDT MN)"]:.2f}M)</div>', unsafe_allow_html=True)
-        st.dataframe(exc_df[["Item code", "Item name", "Group", "Total stock", "Cover (days)", "Book value (BDT)"]] if not exc_df.empty else exc_df, column_config={"Total stock": st.column_config.NumberColumn(format="%,.1f"), "Cover (days)": st.column_config.NumberColumn(format="%,.0f d"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=500)
+        st.dataframe(exc_df[["Item code", "Item name", "Category", "Sub-category", "Total stock", "Cover (days)", "Book value (BDT)"]] if not exc_df.empty else exc_df, column_config={"Total stock": st.column_config.NumberColumn(format="%,.1f"), "Cover (days)": st.column_config.NumberColumn(format="%,.0f d"), "Book value (BDT)": st.column_config.NumberColumn(format="%,.0f")}, use_container_width=True, hide_index=True, height=500)
+
+
+def _refresh_after_sync(store, recompute_fn) -> int:
+    fresh = fetch_master_lookup()
+    store.master = fresh
+    master_keys = {norm_code(k) for k in fresh.keys()}
+    cand = extract_master_candidates(store.parsed)
+    store.candidates = cand[~cand["item_code"].isin(master_keys)].reset_index(drop=True) if not cand.empty else cand
+    recompute_fn(store)
+    return len(fresh)
 
 
 def render_triage(store, recompute_fn) -> None:
@@ -249,17 +193,13 @@ def render_triage(store, recompute_fn) -> None:
     col_stat.info(f"Supabase `inv_item_master` synced: **{len(store.master):,}** items loaded in memory.")
     if col_btn.button("↻ Re-sync Master Now", use_container_width=True):
         try:
-            fresh = fetch_master_lookup()
-            store.master = fresh
-            master_keys = {norm_code(k) for k in fresh.keys()}
-            cand = extract_master_candidates(store.parsed)
-            store.candidates = cand[~cand["item_code"].isin(master_keys)].reset_index(drop=True) if not cand.empty else cand
-            recompute_fn(store)
-            st.toast(f"Synced {len(fresh):,} master items from Supabase.")
+            total = _refresh_after_sync(store, recompute_fn)
+            st.toast(f"Synced {total:,} master items from Supabase.")
             st.rerun()
         except Exception as e:
             st.error(f"Supabase sync failed: {e}")
 
+    # 1. Unseen item discovery queue
     if candidates.empty:
         st.success("All named items from Receiving and On-Hand are already present in Supabase inv_item_master.")
     else:
@@ -284,12 +224,10 @@ def render_triage(store, recompute_fn) -> None:
                 "sub_category": st.column_config.SelectboxColumn("Sub-category", options=RM_SUBCATEGORIES + PM_SUBCATEGORIES, required=True),
                 "source": st.column_config.TextColumn("Source", disabled=True),
             },
-            hide_index=True,
-            use_container_width=True,
-            key="triage_editor",
+            hide_index=True, use_container_width=True, key="triage_editor",
         )
         p_col, b_col = st.columns([2, 1.4])
-        pwd = p_col.text_input("EDIT_PASSWORD", type="password", label_visibility="collapsed", placeholder="Enter EDIT_PASSWORD to save approved items to Supabase")
+        pwd = p_col.text_input("EDIT_PASSWORD", type="password", label_visibility="collapsed", placeholder="Enter EDIT_PASSWORD to save unseen items", key="triage_pwd")
         if b_col.button("Save Approved & Refresh Analysis", type="primary", use_container_width=True):
             approved = edited[edited["approve"]].to_dict("records")
             if not approved:
@@ -299,31 +237,88 @@ def render_triage(store, recompute_fn) -> None:
             else:
                 try:
                     count = upsert_approved_items(approved)
-                    fresh = fetch_master_lookup()
-                    store.master = fresh
-                    master_keys = {norm_code(k) for k in fresh.keys()}
-                    cand = extract_master_candidates(store.parsed)
-                    store.candidates = cand[~cand["item_code"].isin(master_keys)].reset_index(drop=True) if not cand.empty else cand
-                    recompute_fn(store)
-                    st.toast(f"Saved {count} item(s) to Supabase and refreshed dashboard ({len(fresh):,} total master items).")
+                    total = _refresh_after_sync(store, recompute_fn)
+                    st.toast(f"Saved {count} item(s) and refreshed dashboard ({total:,} master items).")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Upsert failed: {e}")
 
-    with st.expander(f"Inspect Live Supabase Master Table ({len(store.master):,} items)"):
-        if store.master:
-            m_df = pd.DataFrame([
-                {"item_code": k, "item_name": v[0], "category": v[1], "sub_category": v[2]}
-                for k, v in sorted(store.master.items())
-            ])
-            mq = st.text_input("Search master database", placeholder="Filter by code, name, or category...", key="master_search")
-            if mq.strip():
-                ql = mq.strip().lower()
-                m_df = m_df[
-                    m_df["item_code"].str.lower().str.contains(ql)
-                    | m_df["item_name"].str.lower().str.contains(ql)
-                    | m_df["sub_category"].str.lower().str.contains(ql)
-                ]
-            st.dataframe(m_df, use_container_width=True, hide_index=True, height=360)
-        else:
+    # 2. Live Master Inspector + Password-Gated Inline Editor
+    with st.expander(f"Inspect & Edit Live Supabase Master Table ({len(store.master):,} items)", expanded=store.master_unlocked):
+        if not store.master:
             st.warning("Master table is empty in memory — check Supabase connection above.")
+            return
+
+        hdr_search, hdr_cat, hdr_edit = st.columns([2.4, 1.2, 1.4])
+        mq = hdr_search.text_input("Search master database", placeholder="Filter by code, name, or sub-category...", key="master_search")
+        m_cat = hdr_cat.multiselect("Filter Category", ["RM", "PM"], key="master_cat_f")
+
+        with hdr_edit:
+            st.markdown("<div style='height:1.72rem'></div>", unsafe_allow_html=True)
+            if not store.master_unlocked:
+                with st.popover("✎ Edit Master (Password)", use_container_width=True):
+                    epwd = st.text_input("EDIT_PASSWORD", type="password", key="master_unlock_pwd", placeholder="Enter password")
+                    if st.button("Unlock Editor", type="primary", use_container_width=True):
+                        if verify_edit_password(epwd):
+                            store.master_unlocked = True
+                            st.rerun()
+                        else:
+                            st.error("Invalid EDIT_PASSWORD.")
+            else:
+                if st.button("🔒 Lock Editor", use_container_width=True):
+                    store.master_unlocked = False
+                    st.rerun()
+
+        m_df = pd.DataFrame([
+            {"item_code": k, "item_name": v[0], "category": v[1], "sub_category": v[2]}
+            for k, v in sorted(store.master.items())
+        ])
+        if m_cat:
+            m_df = m_df[m_df["category"].isin(m_cat)]
+        if mq.strip():
+            ql = mq.strip().lower()
+            m_df = m_df[
+                m_df["item_code"].str.lower().str.contains(ql)
+                | m_df["item_name"].str.lower().str.contains(ql)
+                | m_df["sub_category"].str.lower().str.contains(ql)
+            ]
+
+        if not store.master_unlocked:
+            st.dataframe(m_df, use_container_width=True, hide_index=True, height=380)
+        else:
+            st.info("🔓 **Edit Mode Active** — Modify any Item Name, Category, or Sub-category below, or add a new row at the bottom. Only changed/added rows are upserted to Supabase.")
+            edited_m = st.data_editor(
+                m_df,
+                column_config={
+                    "item_code": st.column_config.TextColumn("Item Code", required=True),
+                    "item_name": st.column_config.TextColumn("Item Name", required=True),
+                    "category": st.column_config.SelectboxColumn("Category", options=["RM", "PM"], required=True),
+                    "sub_category": st.column_config.SelectboxColumn("Sub-category", options=RM_SUBCATEGORIES + PM_SUBCATEGORIES, required=True),
+                },
+                num_rows="dynamic", hide_index=True, use_container_width=True, height=420, key="master_live_editor",
+            )
+            changed_rows: list[dict[str, str]] = []
+            for _, row in edited_m.iterrows():
+                c_val = str(row.get("item_code") or "").strip()
+                n_val = str(row.get("item_name") or "").strip()
+                cat_v = str(row.get("category") or "").strip()
+                sub_v = str(row.get("sub_category") or "").strip()
+                if not c_val or not n_val:
+                    continue
+                orig = store.master.get(c_val)
+                if orig is None or orig != (n_val, cat_v, sub_v):
+                    changed_rows.append({"item_code": c_val, "item_name": n_val, "category": cat_v, "sub_category": sub_v})
+
+            s_l, s_r = st.columns([2.5, 1.5])
+            if changed_rows:
+                s_l.warning(f"**{len(changed_rows)} modified / new row(s)** ready to save to Supabase.")
+            else:
+                s_l.caption("No unsaved changes yet.")
+            if s_r.button("Save Changes & Refresh Dashboard", type="primary", disabled=(not changed_rows), use_container_width=True):
+                try:
+                    count = upsert_approved_items(changed_rows)
+                    total = _refresh_after_sync(store, recompute_fn)
+                    st.toast(f"Updated {count} item(s) in Supabase & refreshed analysis ({total:,} total items).")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Save failed: {e}")

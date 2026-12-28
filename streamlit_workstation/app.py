@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from pathlib import Path
 import pandas as pd
 import streamlit as st
 from excel_exporter import build_formula_workbook
@@ -11,7 +12,6 @@ from supabase_master import fetch_master_lookup
 from ui_tabs import render_chase_list, render_daily_flow, render_overview, render_stock_cover, render_summary, render_triage, render_working_capital
 from ui_theme import inject_css, kpi_card
 
-from pathlib import Path
 st.set_page_config(
     page_title="Plastic-3 Inventory Workstation",
     page_icon=str(Path(__file__).parent / "favicon.png"),
@@ -48,6 +48,8 @@ class Store:
     target_days: int = 30
     excess_days: int = 90
     daily_basis: str = "Full period"
+    master_unlocked: bool = False
+    xlsx_bytes: bytes | None = None
 
 
 def get_store() -> Store:
@@ -59,6 +61,7 @@ def get_store() -> Store:
 def recompute(store: Store) -> None:
     if not store.parsed:
         return
+    store.xlsx_bytes = None
     store.reconciled = reconcile_all(
         store.parsed,
         master_lookup=store.master,
@@ -82,7 +85,7 @@ if store.view_mode == "upload" or not store.reconciled:
         '<div class="p3-hero"><div class="p3-hero-tag">RIP-DPL · Plastic-3 Production</div>'
         '<h1>RM &amp; PM Inventory Workstation</h1>'
         '<p>Drop your paired <b>P31 (Export)</b> and <b>PB0 (Domestic)</b> Oracle ERP exports below. '
-        'Org routing is automatic, analytics stay session-only, and you get both an executive dashboard and a formula-intact Excel workbook.</p></div>',
+        'Org routing is automatic, analytics stay session-only, and you get both an executive dashboard and a native-format formula Excel workbook.</p></div>',
         unsafe_allow_html=True,
     )
 
@@ -113,18 +116,14 @@ if store.view_mode == "upload" or not store.reconciled:
                     artifacts.append(Artifact(grp, up.name, h, raw))
                     kept += 1
                 counts[grp] = kept
-                if kept == 2:
-                    st.success("Ready · 2 / 2 files attached")
-                elif kept == 1:
-                    st.warning("Partial · 1 / 2 files attached")
+                if kept == 2: st.success("Ready · 2 / 2 files attached")
+                elif kept == 1: st.warning("Partial · 1 / 2 files attached")
                 elif kept > 2:
                     st.warning(f"{kept} files attached (expected 2)")
                     up_warns.append(f"{title}: {kept} files attached (expected P31 + PB0).")
-                else:
-                    st.caption("Waiting for P31 & PB0 files...")
+                else: st.caption("Waiting for P31 & PB0 files...")
 
-        for w in up_warns:
-            st.warning(w)
+        for w in up_warns: st.warning(w)
 
         missing = [f"{title} ({counts.get(grp, 0)}/2)" for grp, _, title, _, _ in GROUPS if counts.get(grp, 0) < 2]
         allow_partial = True
@@ -171,7 +170,7 @@ if store.view_mode == "upload" or not store.reconciled:
 rec = store.reconciled
 ct = rec["control_tower"]
 
-hdr_l, hdr_s, hdr_dl, hdr_up = st.columns([4.4, 1.35, 1.85, 1.2], gap="small")
+hdr_l, hdr_s, hdr_dl, hdr_up = st.columns([4.2, 1.35, 2.05, 1.2], gap="small")
 with hdr_l:
     st.markdown(
         '<div class="p3-brand"><div class="p3-mark">P3</div>'
@@ -193,7 +192,21 @@ with hdr_s:
             st.rerun()
 
 with hdr_dl:
-    st.download_button("↓ Formula Excel (.xlsx)", data=build_formula_workbook(rec), file_name="Plastic3_Inventory_Workstation.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
+    if store.xlsx_bytes is None:
+        if st.button("⚙ Build Formula Excel", type="primary", use_container_width=True):
+            with st.spinner("Building 11-sheet native-format workbook..."):
+                store.xlsx_bytes = build_formula_workbook(rec)
+            st.rerun()
+    else:
+        st.download_button(
+            "↓ Download Formula Excel (.xlsx)",
+            data=store.xlsx_bytes,
+            file_name="Plastic3_Inventory_Workstation.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True,
+        )
+
 with hdr_up:
     if st.button("↺ New Files", use_container_width=True):
         store.view_mode = "upload"
@@ -203,11 +216,13 @@ pills = [
     f'<span class="p3-pill"><span class="p3-dot" style="background:#16A34A;"></span>Crit ≤{store.crit_days}d · Low ≤{store.low_days}d · Target {store.target_days}d · Excess >{store.excess_days}d</span>',
     f'<span class="p3-pill"><span class="p3-dot" style="background:#2563EB;"></span>Basis: {store.daily_basis}</span>',
     f'<span class="p3-pill"><span class="p3-dot" style="background:#7C3AED;"></span>Master Sync: {len(store.master):,} items</span>',
-] + [f'<span class="p3-pill">{r.source_type.replace("_", " ").title()} · <b>{r.detected_org}</b> ({len(r.df):,})</span>' for r in store.parsed]
+]
+if ct.get("Unknown items", 0) > 0:
+    pills.append(f'<span class="p3-pill"><span class="p3-dot" style="background:#D97706;"></span>Unknown codes: <b>{ct["Unknown items"]}</b></span>')
+pills += [f'<span class="p3-pill">{r.source_type.replace("_", " ").title()} · <b>{r.detected_org}</b> ({len(r.df):,})</span>' for r in store.parsed]
 st.markdown(f'<div class="p3-pill-row">{"".join(pills)}</div>', unsafe_allow_html=True)
 
-for w in store.warnings:
-    st.warning(w)
+for w in store.warnings: st.warning(w)
 
 rm_risk_n = ct["RM Stock-Out"] + ct["RM Critical"]
 pm_risk_n = ct["PM Stock-Out"] + ct["PM Critical"]
