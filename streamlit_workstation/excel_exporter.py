@@ -322,8 +322,8 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
     ws_df.set_column(0, 5, 18); ws_df.freeze_panes(3, 0)
     if len(dflow) > 0:
         c_df = wb.add_chart({"type": "column"})
-        c_df.add_series({"name": "Delivered (KG)", "categories": ["Daily Flow", 3, 0, df_last - 1, 0], "values": ["Daily Flow", 3, 2, df_last - 1, 2], "fill": {"color": "#2563EB"}})
-        c_df.add_series({"name": "Consumed (KG)", "categories": ["Daily Flow", 3, 0, df_last - 1, 0], "values": ["Daily Flow", 3, 4, df_last - 1, 4], "fill": {"color": "#F97316"}})
+        c_df.add_series({"name": "Delivered (KG)", "categories": ["Daily Flow", 3, 0, df_last - 1, 0], "values": ["Daily Flow", 3, 2, df_last - 1, 2], "data_labels": {"value": True}, "fill": {"color": "#2563EB"}})
+        c_df.add_series({"name": "Consumed (KG)", "categories": ["Daily Flow", 3, 0, df_last - 1, 0], "values": ["Daily Flow", 3, 4, df_last - 1, 4], "data_labels": {"value": True}, "fill": {"color": "#F97316"}})
         c_df.set_title({"name": "Daily RM Delivered vs. Batch Consumed (KG)"}); c_df.set_size({"width": 720, "height": 340})
         ws_df.insert_chart(2, 7, c_df)
 
@@ -413,7 +413,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
             ws_sum.write_formula(r, 6, f"=SUMIFS(Receiving_Raw!$K$2:$K${rec_last},Receiving_Raw!$W$2:$W${rec_last},C{er})", f_num, float(row.required))
         if len(df_sub) > 0:
             ch_r = wb.add_chart({"type": "bar"})
-            ch_r.add_series({"name": "Period R.Qty (KG)", "categories": ["Summary", st_r, 3, st_r + len(df_sub) - 1, 3], "values": ["Summary", st_r, 6, st_r + len(df_sub) - 1, 6], "fill": {"color": color}})
+            ch_r.add_series({"name": "Period R.Qty (KG)", "categories": ["Summary", st_r, 3, st_r + len(df_sub) - 1, 3], "values": ["Summary", st_r, 6, st_r + len(df_sub) - 1, 6], "data_labels": {"value": True}, "fill": {"color": color}})
             ch_r.set_title({"name": title}); ch_r.set_legend({"none": True}); ch_r.set_size({"width": 540, "height": 290})
             ws_sum.insert_chart(cr, 8, ch_r)
 
@@ -434,7 +434,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
             ws_sum.write_formula(r, 6, f"=SUMIFS({sref}!$G$3:$G${lr},{sref}!$R$3:$R${lr},C{er})", f_num, float(row.on_hand_qty))
         if len(t20) > 0:
             ch_o = wb.add_chart({"type": "bar"})
-            ch_o.add_series({"name": "On Hand (KG)", "categories": ["Summary", st_r, 3, st_r + len(t20) - 1, 3], "values": ["Summary", st_r, 6, st_r + len(t20) - 1, 6], "fill": {"color": color}})
+            ch_o.add_series({"name": "On Hand (KG)", "categories": ["Summary", st_r, 3, st_r + len(t20) - 1, 3], "values": ["Summary", st_r, 6, st_r + len(t20) - 1, 6], "data_labels": {"value": True}, "fill": {"color": color}})
             ch_o.set_title({"name": title}); ch_o.set_legend({"none": True}); ch_o.set_size({"width": 540, "height": 380})
             ws_sum.insert_chart(cr, 8, ch_o)
 
@@ -460,7 +460,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
         ws_sum.write_number(r, 1, sl, f_int); ws_sum.write_string(r, 2, mn, f_txt); ws_sum.write_string(r, 3, src, f_code)
         ws_sum.write_string(r, 4, cond, f_txt); ws_sum.write_string(r, 5, uom, f_code); ws_sum.write_formula(r, 6, frm, f_num, val)
     c_s6 = wb.add_chart({"type": "column"})
-    c_s6.add_series({"name": "On Hand Stock", "categories": ["Summary", sec6 + 2, 2, sec6 + 6, 2], "values": ["Summary", sec6 + 2, 6, sec6 + 6, 6], "fill": {"color": "#0284C7"}})
+    c_s6.add_series({"name": "On Hand Stock", "categories": ["Summary", sec6 + 2, 2, sec6 + 6, 2], "values": ["Summary", sec6 + 2, 6, sec6 + 6, 6], "data_labels": {"value": True}, "fill": {"color": "#0284C7"}})
     c_s6.set_title({"name": "On Hand Stock Summary — P31 & PB0"}); c_s6.set_legend({"none": True}); c_s6.set_size({"width": 540, "height": 280})
     ws_sum.insert_chart(81, 8, c_s6)
     ws_sum.set_column(0, 0, 3); ws_sum.set_column(1, 1, 22); ws_sum.set_column(2, 2, 18); ws_sum.set_column(3, 3, 34); ws_sum.set_column(4, 6, 18)

@@ -170,7 +170,7 @@ if store.view_mode == "upload" or not store.reconciled:
 rec = store.reconciled
 ct = rec["control_tower"]
 
-hdr_l, hdr_s, hdr_dl, hdr_up = st.columns([4.2, 1.35, 2.05, 1.2], gap="small")
+hdr_l, hdr_dc, hdr_s, hdr_dl, hdr_up = st.columns([3.7, 1.35, 1.35, 2.0, 1.15], gap="small")
 with hdr_l:
     st.markdown(
         '<div class="p3-brand"><div class="p3-mark">P3</div>'
@@ -178,6 +178,20 @@ with hdr_l:
         f'<div class="p3-app-sub">{ct["Period"]} · {ct.get("On-Hand Banner") or "P31 + PB0"}</div></div></div>',
         unsafe_allow_html=True,
     )
+
+with hdr_dc:
+    with st.popover("✓ Data Checks", use_container_width=True):
+        rv_chk = rec.get("raw_receiving", pd.DataFrame())
+        mismatch_n = int(((rv_chk["required"] - (rv_chk["delivered"] + rv_chk["pending"])).abs() > 0.05).sum()) if not rv_chk.empty else 0
+        st.markdown("**Live Reconciliation Checks**")
+        st.write(f"• Required ≠ Delivered + Pending: **{mismatch_n}** lines")
+        st.write(f"• RM ISO Pending: **{ct['RM ISO Pending (TON)']:.2f} T** ({ct['RM ISO Pending (%)']}%)")
+        st.write(f"• Verified Catalog: **{ct['RM items']} RM · {ct['PM items']} PM**")
+        st.write(f"• Unmapped / Unknown Codes: **{ct.get('Unknown items', 0)}** (audited separately)")
+        st.write(f"• Supabase Master Synced: **{len(store.master):,}** items")
+        st.divider()
+        for r in store.parsed:
+            st.caption(f"{r.source_type} ({r.detected_org}): {len(r.df):,} active rows")
 
 with hdr_s:
     with st.popover("⚙ Thresholds", use_container_width=True):

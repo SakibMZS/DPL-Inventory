@@ -143,7 +143,7 @@ def parse_onhand_html_xls(payload: bytes, slot: str) -> ParseResult:
     })
     out = out[out["item_code"] != ""].copy()
     out["has_description"] = ~out["item_name"].apply(is_numeric_only_name)
-        footers: list[list[str]] = []
+    footers: list[list[str]] = []
     for extra_tbl in tables[1:]:
         for _, frow in extra_tbl.iterrows():
             vals = ["" if pd.isna(v) else str(v).strip() for v in frow.tolist()]
