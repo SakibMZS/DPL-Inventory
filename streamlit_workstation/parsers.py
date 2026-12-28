@@ -17,6 +17,13 @@ class ParseResult:
     warnings: list[str]
 
 
+def raw_code(val: object) -> str:
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return ""
+    s = str(val).replace("'", "").replace("\xa0", "").strip()
+    return s[:-2] if s.endswith(".0") else s
+
+
 def norm_code(val: object) -> str:
     if val is None or (isinstance(val, float) and np.isnan(val)):
         return ""
@@ -124,6 +131,7 @@ def parse_onhand_html_xls(payload: bytes, slot: str) -> ParseResult:
     out = pd.DataFrame({
         "org": detected,
         "item_code": df[code_col].apply(norm_code) if code_col else "",
+        "raw_code": df[code_col].apply(raw_code) if code_col else "",
         "item_name": df[name_col].astype(str).str.strip() if name_col else "",
         "erp_category": df[cat_col].fillna("").astype(str).str.strip() if cat_col else "",
         "pri_uom_raw": df[uom_col].fillna("").astype(str).str.strip() if uom_col else "",
@@ -192,6 +200,7 @@ def parse_receiving_xlsx(payload: bytes, slot: str) -> ParseResult:
     out = pd.DataFrame({
         "org": detected,
         "item_code": df[code_col].apply(norm_code) if code_col else "",
+        "raw_code": df[code_col].apply(raw_code) if code_col else "",
         "item_name": df[desc_col].fillna("").astype(str).str.strip() if desc_col else "",
         "unit": df[uom_col].apply(norm_uom) if uom_col else "PCS",
         "need_by": need_by,
@@ -218,6 +227,7 @@ def extract_master_candidates(results: list[ParseResult]) -> pd.DataFrame:
             continue
         frames.append(pd.DataFrame({
             "item_code": sub["item_code"],
+            "raw_code": sub["raw_code"] if "raw_code" in sub.columns else sub["item_code"],
             "item_name": sub["item_name"],
             "unit": sub["unit"],
             "erp_category": sub["erp_category"] if "erp_category" in sub.columns else "",
@@ -226,5 +236,7 @@ def extract_master_candidates(results: list[ParseResult]) -> pd.DataFrame:
         }))
     if not frames:
         return pd.DataFrame(columns=["item_code", "item_name", "unit", "erp_category", "source_type", "org"])
-    out = pd.concat(frames, ignore_index=True).drop_duplicates(subset=["item_code"], keep="first")
+    out = pd.concat(frames, ignore_index=True)
+    out["_len"] = out["raw_code"].str.len()
+    out = out.sort_values(["item_code", "_len"], ascending=[True, False]).drop_duplicates(subset=["item_code"], keep="first").drop(columns=["_len"])
     return out.sort_values(["item_code"]).reset_index(drop=True)

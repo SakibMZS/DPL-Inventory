@@ -11,7 +11,13 @@ from supabase_master import fetch_master_lookup
 from ui_tabs import render_chase_list, render_daily_flow, render_overview, render_stock_cover, render_summary, render_triage, render_working_capital
 from ui_theme import inject_css, kpi_card
 
-st.set_page_config(page_title="Plastic-3 Inventory Workstation", layout="wide", initial_sidebar_state="collapsed")
+from pathlib import Path
+st.set_page_config(
+    page_title="Plastic-3 Inventory Workstation",
+    page_icon=str(Path(__file__).parent / "favicon.png"),
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 inject_css()
 
 GROUPS = [

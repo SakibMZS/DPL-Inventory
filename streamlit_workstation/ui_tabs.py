@@ -269,7 +269,7 @@ def render_triage(store, recompute_fn) -> None:
             cat, sub = classify_item(r["item_name"], r["unit"], r["erp_category"])
             rows.append({
                 "approve": select_all,
-                "item_code": r["item_code"],
+                "item_code": r.get("raw_code", r["item_code"]),
                 "item_name": r["item_name"],
                 "category": cat,
                 "sub_category": sub,
