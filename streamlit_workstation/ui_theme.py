@@ -62,8 +62,7 @@ button[data-testid^="stBaseButton"]:disabled { background-color: #E2E8F0 !import
 
 BASE_CSS = """
 [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none !important; }
-header[data-testid="stHeader"] { backdrop-filter: blur(8px); height: 2.4rem; opacity: 0; transition: opacity 0.2s ease; }
-header[data-testid="stHeader"]:hover { opacity: 1; }
+header[data-testid="stHeader"] { display: none !important; }
 .block-container { padding-top: 1.15rem !important; padding-bottom: 1.8rem; max-width: 1520px; }
 .p3-brand { display: flex; align-items: center; gap: 0.65rem; }
 .p3-mark { width: 34px; height: 34px; border-radius: 9px; background: var(--p3-mark-bg); color: var(--p3-mark-fg); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.82rem; }
