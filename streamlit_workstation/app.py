@@ -194,7 +194,7 @@ if store.view_mode == "upload" or not store.reconciled:
 rec = store.reconciled
 ct = rec["control_tower"]
 
-hdr_l, hdr_tm, hdr_dc, hdr_s, hdr_dl, hdr_up = st.columns([3.4, 0.85, 1.25, 1.25, 1.9, 1.05], gap="small")
+hdr_l, hdr_dc, hdr_s, hdr_dl, hdr_up = st.columns([3.8, 1.25, 1.25, 1.95, 1.05], gap="small")
 with hdr_l:
     st.markdown(
         '<div class="p3-brand"><div class="p3-mark">P3</div>'
@@ -202,11 +202,6 @@ with hdr_l:
         f'<div class="p3-app-sub">{ct["Period"]} · {ct.get("On-Hand Banner") or "P31 + PB0"}</div></div></div>',
         unsafe_allow_html=True,
     )
-
-with hdr_tm:
-    if st.button("☀ Light" if store.dark_mode else "🌙 Dark", use_container_width=True):
-        store.dark_mode = not store.dark_mode
-        st.rerun()
 
 with hdr_dc:
     with st.popover("✓ Data Checks", use_container_width=True):
@@ -224,7 +219,13 @@ with hdr_dc:
             st.caption(f"{r.source_type} ({r.detected_org}): {len(r.df):,} active rows")
 
 with hdr_s:
-    with st.popover("⚙ Thresholds", use_container_width=True):
+    with st.popover("⚙ Settings", use_container_width=True):
+        st.markdown("**Appearance**")
+        if st.button("☀ Switch to Light Mode" if store.dark_mode else "🌙 Switch to Dark Mode", key="dash_theme_toggle", use_container_width=True):
+            store.dark_mode = not store.dark_mode
+            st.rerun()
+        st.divider()
+        st.markdown("**Cover Thresholds**")
         c_crit = int(st.number_input("Critical <= days", 1, 60, store.crit_days))
         c_low = int(st.number_input("Low <= days", 2, 90, store.low_days))
         c_targ = int(st.number_input("Target cover days", 7, 180, store.target_days))
@@ -269,7 +270,7 @@ with p_col:
     st.markdown(f'<div class="p3-pill-row">{"".join(pills)}</div>', unsafe_allow_html=True)
 with org_col:
     org_opts = ["ALL", "P31", "PB0"]
-    org_lbls = {"ALL": "All (P31 + PB0)", "P31": "P31 Export", "PB0": "PB0 Domestic"}
+    org_lbls = {"ALL": "All", "P31": "P31", "PB0": "PB0"}
     sel_org = st.radio(
         "Org Scope",
         org_opts,

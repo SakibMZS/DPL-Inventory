@@ -62,8 +62,9 @@ button[data-testid^="stBaseButton"]:disabled { background-color: #E2E8F0 !import
 
 BASE_CSS = """
 [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none !important; }
-header[data-testid="stHeader"] { backdrop-filter: blur(8px); height: 2.5rem; }
-.block-container { padding-top: 2.9rem !important; padding-bottom: 2.5rem; max-width: 1520px; }
+header[data-testid="stHeader"] { backdrop-filter: blur(8px); height: 2.4rem; opacity: 0; transition: opacity 0.2s ease; }
+header[data-testid="stHeader"]:hover { opacity: 1; }
+.block-container { padding-top: 1.15rem !important; padding-bottom: 1.8rem; max-width: 1520px; }
 .p3-brand { display: flex; align-items: center; gap: 0.65rem; }
 .p3-mark { width: 34px; height: 34px; border-radius: 9px; background: var(--p3-mark-bg); color: var(--p3-mark-fg); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.82rem; }
 .p3-app-title { font-size: 1.18rem; font-weight: 800; color: var(--p3-text); letter-spacing: -0.02em; line-height: 1.15; }
@@ -78,11 +79,12 @@ header[data-testid="stHeader"] { backdrop-filter: blur(8px); height: 2.5rem; }
 .p3-badge { font-size: 0.66rem; font-weight: 700; padding: 0.12rem 0.48rem; border-radius: 999px; }
 .p3-kpi-val { font-size: 1.52rem; font-weight: 800; color: var(--p3-text); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .p3-kpi-sub { font-size: 0.74rem; color: var(--p3-muted); margin-top: 0.32rem; font-variant-numeric: tabular-nums; }
-.p3-hero { text-align: center; padding: 1rem 0 1.3rem 0; }
-.p3-hero-tag { display: inline-block; background: rgba(56,189,248,0.12); color: #38BDF8; border: 1px solid rgba(56,189,248,0.3); border-radius: 999px; padding: 0.2rem 0.75rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 0.6rem; }
-.p3-hero h1 { font-size: 1.95rem; font-weight: 800; color: var(--p3-text); letter-spacing: -0.03em; margin: 0 0 0.45rem 0; }
-.p3-hero p { color: var(--p3-muted); font-size: 0.9rem; max-width: 680px; margin: 0 auto; line-height: 1.5; }
-.p3-up-card { background: var(--p3-surface); border: 1px solid var(--p3-border); border-radius: 12px; padding: 0.95rem 1.05rem 0.5rem 1.05rem; margin-bottom: 0.5rem; box-shadow: var(--p3-shadow); }
+.p3-hero { text-align: center; padding: 0.25rem 0 0.85rem 0; }
+.p3-hero-tag { display: inline-block; background: rgba(56,189,248,0.12); color: #38BDF8; border: 1px solid rgba(56,189,248,0.3); border-radius: 999px; padding: 0.18rem 0.7rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 0.45rem; }
+.p3-hero h1 { font-size: 1.75rem; font-weight: 800; color: var(--p3-text); letter-spacing: -0.03em; margin: 0 0 0.3rem 0; }
+.p3-hero p { color: var(--p3-muted); font-size: 0.85rem; max-width: 660px; margin: 0 auto; line-height: 1.45; }
+.p3-up-card { background: var(--p3-surface); border: 1px solid var(--p3-border); border-radius: 12px; padding: 0.75rem 0.95rem 0.45rem 0.95rem; margin-bottom: 0.4rem; box-shadow: var(--p3-shadow); }
+section[data-testid="stFileUploaderDropzone"] { padding: 0.65rem 0.85rem !important; }
 .p3-up-step { font-size: 0.68rem; font-weight: 700; color: #38BDF8; text-transform: uppercase; letter-spacing: 0.08em; }
 .p3-up-title { font-size: 0.96rem; font-weight: 700; color: var(--p3-text); margin: 0.15rem 0; }
 .p3-up-desc { font-size: 0.76rem; color: var(--p3-muted); }
@@ -107,7 +109,7 @@ def style_chart(chart: alt.Chart | alt.LayerChart, dark_mode: bool = True):
     return (
         chart.configure(background=bg)
         .configure_view(strokeWidth=0, fill=bg)
-        .configure_axis(labelColor=fg, titleColor=fg, gridColor=grid, domainColor=grid, tickColor=grid, labelLimit=240)
+        .configure_axis(labelColor=fg, titleColor=fg, gridColor=grid, domainColor=grid, tickColor=grid, labelLimit=260, labelFontSize=12, titleFontSize=12, labelPadding=6)
         .configure_legend(labelColor=fg, titleColor=fg)
         .configure_title(color=fg)
     )

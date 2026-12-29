@@ -41,31 +41,32 @@ def render_overview(rec: dict, store) -> None:
     with c_chart:
         h_l, h_r = st.columns([2.0, 1.8])
         h_l.markdown('<div class="p3-panel-head">1. RM Coverage Runway (Days of Cover)</div>', unsafe_allow_html=True)
-        mode = h_r.radio("Runway view", ["Lowest Cover (Urgent)", "Top 10 Most-Used RM"], horizontal=True, label_visibility="collapsed", key="ov_runway_mode")
+        mode = h_r.radio("Runway view", ["Lowest Cover", "Top 10 Used"], horizontal=True, label_visibility="collapsed", key="ov_runway_mode")
         rm_act = sc[(sc["Category"] == "RM") & (sc["Daily use"] > 0)].copy() if not sc.empty else pd.DataFrame()
         if not rm_act.empty:
             rm_act["Cover (days)"] = rm_act["Cover (days)"].fillna(0.0)
             rm_act["Cover capped"] = rm_act["Cover (days)"].clip(upper=60.0)
             rm_act["Bar label"] = rm_act.apply(lambda r: "OUT" if r["Status"] == "STOCK-OUT" else f"{r['Cover (days)']:.1f}d", axis=1)
-            rm_act["Short name"] = rm_act["Item name"].str.slice(0, 34)
-            if mode == "Top 10 Most-Used RM":
+            rm_act["Short name"] = rm_act["Item name"].str.slice(0, 32)
+            if mode == "Top 10 Used":
                 runway = rm_act.sort_values("Daily use", ascending=False).head(10)
-                y_enc = alt.Y("Short name:N", sort=alt.EncodingSortField(field="Daily use", order="descending"), title=None, axis=alt.Axis(labelOverlap=False))
             else:
-                runway = rm_act.sort_values(["Cover (days)", "Daily use"], ascending=[True, False]).head(14)
-                y_enc = alt.Y("Short name:N", sort=alt.EncodingSortField(field="Cover (days)", order="ascending"), title=None, axis=alt.Axis(labelOverlap=False))
-            bars = alt.Chart(runway).mark_bar(cornerRadiusEnd=5, height=18).encode(
-                x=alt.X("Cover capped:Q", title="Cover Days (capped at 60d)", scale=alt.Scale(domain=[0, 66])),
+                runway = rm_act.sort_values(["Cover (days)", "Daily use"], ascending=[True, False]).head(12)
+            ordered_names = runway["Short name"].tolist()
+            max_x = max(float(store.target_days) + 4.0, min(66.0, float(runway["Cover capped"].max()) + 8.0))
+            y_enc = alt.Y("Short name:N", sort=ordered_names, title=None, axis=alt.Axis(labelOverlap=False))
+            bars = alt.Chart(runway).mark_bar(cornerRadiusEnd=5, size=16).encode(
+                x=alt.X("Cover capped:Q", title="Cover Days", scale=alt.Scale(domain=[0, max_x])),
                 y=y_enc,
                 color=alt.Color("Status:N", scale=alt.Scale(domain=["STOCK-OUT", "CRITICAL", "LOW", "OK", "EXCESS"], range=["#EF4444", "#F97316", "#F59E0B", "#10B981", "#3B82F6"]), legend=alt.Legend(orient="top", title=None)),
                 tooltip=["Item code", "Item name", "Sub-category", alt.Tooltip("Total stock:Q", format=",.1f"), alt.Tooltip("Daily use:Q", format=",.1f"), alt.Tooltip("Cover (days):Q", format=",.1f"), alt.Tooltip("Suggested order:Q", format=",.0f"), "Status"],
             )
-            lbls = alt.Chart(runway).mark_text(align="left", dx=5, fontSize=11, fontWeight="bold").encode(
+            lbls = alt.Chart(runway).mark_text(align="left", dx=6, fontSize=12, fontWeight="bold").encode(
                 x=alt.X("Cover capped:Q"), y=y_enc, text="Bar label:N",
-                color=alt.condition(alt.datum.Status == "STOCK-OUT", alt.value("#EF4444"), alt.value("#CBD5E1" if dm else "#334155")),
+                color=alt.condition(alt.datum.Status == "STOCK-OUT", alt.value("#EF4444"), alt.value("#E2E8F0" if dm else "#1E293B")),
             )
             rules = alt.Chart(pd.DataFrame({"Threshold": [store.crit_days, store.low_days, store.target_days]})).mark_rule(strokeDash=[4, 4], color="#64748B", strokeWidth=1.2).encode(x="Threshold:Q")
-            st.altair_chart(style_chart((bars + lbls + rules).properties(height=max(320, len(runway) * 26)), dm), use_container_width=True)
+            st.altair_chart(style_chart((bars + lbls + rules).properties(height=max(340, len(runway) * 32)), dm), use_container_width=True)
         else:
             st.info("No active RM consumption records in this period.")
 
