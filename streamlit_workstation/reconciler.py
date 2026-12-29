@@ -179,6 +179,7 @@ def reconcile_all(
             "Required": open_rv["required"].round(2), "Delivered": open_rv["delivered"].round(2), "Pending": open_rv["pending"].round(2),
             "Order number": open_rv["order_no"], "Cause noted": open_rv["cause"],
             "Item status now": open_rv["item_code"].map(status_by_code).fillna(""),
+            "Action": open_rv["item_code"].map(lambda c: "HOLD / CANCEL" if status_by_code.get(c) == "EXCESS" else ("EXPEDITE" if status_by_code.get(c) in {"STOCK-OUT", "CRITICAL"} else "NORMAL")),
         }).sort_values(["Age (days)", "Pending"], ascending=[False, False]).reset_index(drop=True)
     else:
         chase_list = pd.DataFrame(columns=chase_cols)
@@ -253,7 +254,24 @@ def reconcile_all(
         "Excluded Test Qty": round(float(sum(getattr(r, "excluded_test_qty", 0.0) for r in rec_results)), 2),
     }
 
+    org_imb_rows = []
+    if not use_b.empty and not stock_cover.empty:
+        org_use = use_b.groupby(["item_code", "org"])["tx_qty"].sum()
+        for _, r in stock_cover[stock_cover["Category"] == "RM"].iterrows():
+            c = r["Item code"]
+            u_p31 = max(0.0, -float(org_use.get((c, "P31"), 0.0))) / period_days
+            u_pb0 = max(0.0, -float(org_use.get((c, "PB0"), 0.0))) / period_days
+            s_p31, s_pb0 = float(r["Stock P31"]), float(r["Stock PB0"])
+            c_p31 = (s_p31 / u_p31) if u_p31 > 0 else 999.0
+            c_pb0 = (s_pb0 / u_pb0) if u_pb0 > 0 else 999.0
+            if u_pb0 > 0 and c_pb0 <= critical_days and s_p31 > u_pb0 * 7:
+                org_imb_rows.append({"Item code": c, "Item name": r["Item name"], "Starving Org": "PB0", "Cover (d)": round(c_pb0, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Stock P31 (KG)": round(s_p31, 1), "Daily PB0 (KG)": round(u_pb0, 1), "Suggestion": f"Transfer from P31 → PB0"})
+            elif u_p31 > 0 and c_p31 <= critical_days and s_pb0 > u_p31 * 7:
+                org_imb_rows.append({"Item code": c, "Item name": r["Item name"], "Starving Org": "P31", "Cover (d)": round(c_p31, 1), "Stock P31 (KG)": round(s_p31, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Daily P31 (KG)": round(u_p31, 1), "Suggestion": f"Transfer from PB0 → P31"})
+    org_imbalance = pd.DataFrame(org_imb_rows).sort_values("Cover (d)").reset_index(drop=True) if org_imb_rows else pd.DataFrame()
+
     return {
+        "org_imbalance": org_imbalance,
         "control_tower": control_tower, "stock_cover": stock_cover, "chase_list": chase_list, "idle_stock": idle_stock, "daily_flow": daily_flow,
         "raw_oh_p31": oh[oh["org"] == "P31"].copy() if not oh.empty else pd.DataFrame(),
         "raw_oh_pb0": oh[oh["org"] == "PB0"].copy() if not oh.empty else pd.DataFrame(),

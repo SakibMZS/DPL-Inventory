@@ -18,7 +18,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
-inject_css()
 
 GROUPS = [
     ("batch", "Step 1 · Batch Transactions", "Batch Files (.tsv)", "Select both P31 Export & PB0 Domestic .tsv files", ["tsv"]),
@@ -51,6 +50,8 @@ class Store:
     master_unlocked: bool = False
     xlsx_bytes: bytes | None = None
     is_partial: bool = False
+    dark_mode: bool = True
+    org_scope: str = "ALL"
 
 
 def get_store() -> Store:
@@ -63,8 +64,9 @@ def recompute(store: Store) -> None:
     if not store.parsed:
         return
     store.xlsx_bytes = None
+    active_parsed = store.parsed if store.org_scope == "ALL" else [r for r in store.parsed if r.detected_org == store.org_scope]
     store.reconciled = reconcile_all(
-        store.parsed,
+        active_parsed,
         master_lookup=store.master,
         critical_days=int(store.crit_days),
         low_days=int(store.low_days),
@@ -75,6 +77,7 @@ def recompute(store: Store) -> None:
 
 
 store = get_store()
+inject_css(store.dark_mode)
 
 # STAGE 1: INGESTION DECK
 if store.view_mode == "upload" or not store.reconciled:
@@ -185,7 +188,7 @@ if store.view_mode == "upload" or not store.reconciled:
 rec = store.reconciled
 ct = rec["control_tower"]
 
-hdr_l, hdr_dc, hdr_s, hdr_dl, hdr_up = st.columns([3.7, 1.35, 1.35, 2.0, 1.15], gap="small")
+hdr_l, hdr_tm, hdr_dc, hdr_s, hdr_dl, hdr_up = st.columns([3.4, 0.85, 1.25, 1.25, 1.9, 1.05], gap="small")
 with hdr_l:
     st.markdown(
         '<div class="p3-brand"><div class="p3-mark">P3</div>'
@@ -193,6 +196,11 @@ with hdr_l:
         f'<div class="p3-app-sub">{ct["Period"]} · {ct.get("On-Hand Banner") or "P31 + PB0"}</div></div></div>',
         unsafe_allow_html=True,
     )
+
+with hdr_tm:
+    if st.button("☀ Light" if store.dark_mode else "🌙 Dark", use_container_width=True):
+        store.dark_mode = not store.dark_mode
+        st.rerun()
 
 with hdr_dc:
     with st.popover("✓ Data Checks", use_container_width=True):
@@ -249,8 +257,26 @@ pills = [
 ]
 if ct.get("Unknown items", 0) > 0:
     pills.append(f'<span class="p3-pill"><span class="p3-dot" style="background:#D97706;"></span>Unknown codes: <b>{ct["Unknown items"]}</b></span>')
-pills += [f'<span class="p3-pill">{r.source_type.replace("_", " ").title()} · <b>{r.detected_org}</b> ({len(r.df):,})</span>' for r in store.parsed]
-st.markdown(f'<div class="p3-pill-row">{"".join(pills)}</div>', unsafe_allow_html=True)
+# File/row pills moved to Data Checks for compact header
+p_col, org_col = st.columns([3.2, 1.3], gap="small")
+with p_col:
+    st.markdown(f'<div class="p3-pill-row">{"".join(pills)}</div>', unsafe_allow_html=True)
+with org_col:
+    org_opts = ["ALL", "P31", "PB0"]
+    org_lbls = {"ALL": "All (P31 + PB0)", "P31": "P31 Export", "PB0": "PB0 Domestic"}
+    sel_org = st.radio(
+        "Org Scope",
+        org_opts,
+        index=org_opts.index(store.org_scope) if store.org_scope in org_opts else 0,
+        format_func=lambda x: org_lbls[x],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="global_org_scope",
+    )
+    if sel_org != store.org_scope:
+        store.org_scope = sel_org
+        recompute(store)
+        st.rerun()
 
 if store.is_partial:
     st.error("⚠ **PARTIAL RUN** — Not all 6 ERP files were uploaded. Totals and stock-out alerts are incomplete.")
@@ -275,8 +301,8 @@ triage_lbl = f"Master Triage ({len(store.candidates)})" if not store.candidates.
 tabs = st.tabs(["Overview", "Stock Cover", "Summary", "Chase List", "Daily Flow", "Working Capital", triage_lbl])
 with tabs[0]: render_overview(rec, store)
 with tabs[1]: render_stock_cover(rec["stock_cover"], rec.get("unknown_audit"))
-with tabs[2]: render_summary(rec)
-with tabs[3]: render_chase_list(rec["chase_list"])
-with tabs[4]: render_daily_flow(rec["daily_flow"])
-with tabs[5]: render_working_capital(rec, store.excess_days)
+with tabs[2]: render_summary(rec, store.dark_mode)
+with tabs[3]: render_chase_list(rec["chase_list"], store.dark_mode)
+with tabs[4]: render_daily_flow(rec, store.dark_mode)
+with tabs[5]: render_working_capital(rec, store.excess_days, store.dark_mode)
 with tabs[6]: render_triage(store, recompute)
