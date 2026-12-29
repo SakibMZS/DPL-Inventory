@@ -141,7 +141,7 @@ def reconcile_all(
         daily = (used7 / min(7, period_days)) if daily_basis == "Last 7 days" else (used / period_days)
         cover = (stock / daily) if daily > 0 else None
         cover_inc = ((stock + transit + iso) / daily) if daily > 0 else None
-        sug = max(0, math.ceil(target_days * daily - stock - transit - iso)) if (daily > 0 and meta["category"] == "RM") else 0
+        sug = max(0, math.ceil(target_days * daily - stock - transit - iso)) if (daily > 0 and meta["category"] in {"RM", "PM"}) else 0
         if daily > 0:
             status = "STOCK-OUT" if stock <= 0 else ("CRITICAL" if cover <= critical_days else ("LOW" if cover <= low_days else ("OK" if cover <= excess_days else "EXCESS")))
         else:
@@ -168,11 +168,11 @@ def reconcile_all(
         stock_cover = all_cover
         status_by_code = {}
 
-    chase_cols = ["Need-by", "Age (days)", "Org", "Category", "Sub-category", "Item code", "Description", "Required", "Delivered", "Pending", "Order number", "Cause noted", "Item status now"]
+    chase_cols = ["Requested on", "Age (days)", "Org", "Category", "Sub-category", "Item code", "Description", "Required", "Delivered", "Pending", "Order number", "Cause noted", "Item status now"]
     if not rv.empty and (rv["pending"] > 0).any():
         open_rv = rv[rv["pending"] > 0].copy()
         chase_list = pd.DataFrame({
-            "Need-by": open_rv["need_by"].dt.strftime("%Y-%m-%d").fillna("-"),
+            "Requested on": open_rv["need_by"].dt.strftime("%Y-%m-%d").fillna("-"),
             "Age (days)": (as_of_date - open_rv["need_by"]).dt.days.fillna(0).astype(int),
             "Org": open_rv["org"], "Category": open_rv["category"], "Sub-category": open_rv["sub_category"],
             "Item code": open_rv["item_code"], "Description": open_rv["item_name"],
@@ -249,6 +249,8 @@ def reconcile_all(
         "Idle Items": int(len(idle_stock)),
         "Excess Cover (BDT MN)": round(float(exc_sc["Book value (BDT)"].sum()) / 1e6, 2) if not exc_sc.empty else 0.0,
         "Excess Items": int(len(exc_sc)), "Open Chase Lines": int(len(chase_list)),
+        "Excluded Test Lines": int(sum(getattr(r, "excluded_test_lines", 0) for r in rec_results)),
+        "Excluded Test Qty": round(float(sum(getattr(r, "excluded_test_qty", 0.0) for r in rec_results)), 2),
     }
 
     return {

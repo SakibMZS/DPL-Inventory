@@ -50,6 +50,7 @@ class Store:
     daily_basis: str = "Full period"
     master_unlocked: bool = False
     xlsx_bytes: bytes | None = None
+    is_partial: bool = False
 
 
 def get_store() -> Store:
@@ -137,27 +138,41 @@ if store.view_mode == "upload" or not store.reconciled:
             with st.spinner("Parsing ERP exports and syncing item master..."):
                 results: list[ParseResult] = []
                 warns: list[str] = []
+                block_errs: list[str] = []
                 orgs_by_grp: dict[str, list[str]] = {"batch": [], "receiving": [], "onhand": []}
                 for art in artifacts:
-                    res = parse_batch_tsv(art.payload, "Auto") if art.group == "batch" else (parse_receiving_xlsx(art.payload, "Auto") if art.group == "receiving" else parse_onhand_html_xls(art.payload, "Auto"))
-                    results.append(res)
-                    orgs_by_grp[art.group].append(res.detected_org)
-                    warns.extend(res.warnings)
+                    try:
+                        res = parse_batch_tsv(art.payload, "Auto") if art.group == "batch" else (parse_receiving_xlsx(art.payload, "Auto") if art.group == "receiving" else parse_onhand_html_xls(art.payload, "Auto"))
+                        if res.df.empty:
+                            block_errs.append(f"{art.filename}: parsed 0 valid rows — check that you uploaded the right Oracle export.")
+                        results.append(res)
+                        orgs_by_grp[art.group].append(res.detected_org)
+                        warns.extend(res.warnings)
+                    except Exception as e:
+                        block_errs.append(f"{art.filename}: failed to read file ({e}).")
 
                 for grp, _, title, _, _ in GROUPS:
                     orgs = orgs_by_grp[grp]
                     if len(orgs) >= 2 and len(set(orgs)) < len(orgs):
-                        warns.append(f"{title}: duplicate org detected ({', '.join(orgs)}) — check that both P31 and PB0 were selected.")
+                        block_errs.append(f"{title}: duplicate org detected ({', '.join(orgs)}). Upload one P31 and one PB0 file.")
 
                 try:
                     master = fetch_master_lookup()
+                    if not master:
+                        block_errs.append("Supabase inv_item_master returned 0 items. Cannot build dashboard without item master.")
                 except Exception as e:
                     master = {}
-                    warns.append(f"Supabase inv_item_master fetch skipped (offline rules active): {e}")
+                    block_errs.append(f"Supabase inv_item_master unreachable: {e}")
+
+                if block_errs:
+                    for err in block_errs:
+                        st.error(err)
+                    st.stop()
 
                 store.parsed = results
                 store.master = master
                 store.warnings = warns
+                store.is_partial = bool(missing)
                 recompute(store)
                 master_keys = {norm_code(k) for k in master.keys()}
                 cand = extract_master_candidates(results)
@@ -189,6 +204,7 @@ with hdr_dc:
         st.write(f"• Verified Catalog: **{ct['RM items']} RM · {ct['PM items']} PM**")
         st.write(f"• Unmapped / Unknown Codes: **{ct.get('Unknown items', 0)}** (audited separately)")
         st.write(f"• Supabase Master Synced: **{len(store.master):,}** items")
+        st.write(f"• Excluded Test Lines (Receiving): **{ct.get('Excluded Test Lines', 0)}** ({ct.get('Excluded Test Qty', 0.0):,.1f} qty)")
         st.divider()
         for r in store.parsed:
             st.caption(f"{r.source_type} ({r.detected_org}): {len(r.df):,} active rows")
@@ -236,14 +252,20 @@ if ct.get("Unknown items", 0) > 0:
 pills += [f'<span class="p3-pill">{r.source_type.replace("_", " ").title()} · <b>{r.detected_org}</b> ({len(r.df):,})</span>' for r in store.parsed]
 st.markdown(f'<div class="p3-pill-row">{"".join(pills)}</div>', unsafe_allow_html=True)
 
+if store.is_partial:
+    st.error("⚠ **PARTIAL RUN** — Not all 6 ERP files were uploaded. Totals and stock-out alerts are incomplete.")
 for w in store.warnings: st.warning(w)
+if not store.candidates.empty:
+    st.warning(
+        f"⚠ **{len(store.candidates)} new item(s) detected** — open the **Master Triage ({len(store.candidates)})** tab to classify them (no password required for new items)."
+    )
 
 rm_risk_n = ct["RM Stock-Out"] + ct["RM Critical"]
 pm_risk_n = ct["PM Stock-Out"] + ct["PM Critical"]
 kpi_html = "".join([
     kpi_card("RM Stock On Hand", f"{ct['RM Stock On Hand (TON)']:.2f} T", f"Book value BDT {ct['RM Book Value (BDT MN)']:.2f}M", f"{ct['RM Overall Cover (days)']}d cover", "#ECFDF5", "#047857"),
     kpi_card("RM Daily Consumption", f"{ct['RM Used / Day (TON)']:.2f} T/d", f"Catalog: {ct['RM items']} RM · {ct['PM items']} PM", store.daily_basis, "#EFF6FF", "#1D4ED8"),
-    kpi_card("Material Risk Alerts", f"{rm_risk_n} RM · {pm_risk_n} PM", f"RM: {ct['RM Stock-Out']} out, {ct['RM Critical']} crit, {ct['RM Low']} low", "URGENT" if rm_risk_n > 0 else "STABLE", "#FEF2F2" if rm_risk_n > 0 else "#ECFDF5", "#B91C1C" if rm_risk_n > 0 else "#047857"),
+    kpi_card("Material Risk Alerts", f"{rm_risk_n} RM · {pm_risk_n} PM", f"RM: {ct['RM Stock-Out']} out, {ct['RM Critical']} crit, {ct['RM Low']} low", "PARTIAL" if store.is_partial else ("URGENT" if rm_risk_n > 0 else "STABLE"), "#FEF2F2" if rm_risk_n > 0 else "#ECFDF5", "#B91C1C" if rm_risk_n > 0 else "#047857"),
     kpi_card("Open ISO Pending", f"{ct['RM ISO Pending (TON)']:.2f} T", f"PM: {ct['PM ISO Pending (PCS)']:,} pcs · {ct['Open Chase Lines']} lines", f"{ct['RM ISO Pending (%)']}% RM", "#FFF7ED", "#C2410C"),
     kpi_card("Tied-Up Capital", f"BDT {ct['Idle Stock Value (BDT MN)'] + ct['Excess Cover (BDT MN)']:.2f}M", f"Idle {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']}) · Excess {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']})", "WORKING CAP", "#F5F3FF", "#6D28D9"),
 ])

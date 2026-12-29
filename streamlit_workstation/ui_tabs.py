@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 from parsers import extract_master_candidates, norm_code
 from reconciler import PM_SUBCATEGORIES, RM_SUBCATEGORIES, classify_item
-from supabase_master import fetch_master_lookup, upsert_approved_items, verify_edit_password
+from supabase_master import fetch_master_lookup, insert_new_items, upsert_approved_items, verify_edit_password
 from table_exporter import build_styled_table_xlsx
 from ui_theme import decorate_status
 
@@ -31,6 +31,11 @@ def render_overview(rec: dict, store) -> None:
     rm_risk = sc[(sc["Category"] == "RM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
     pm_risk = sc[(sc["Category"] == "PM") & sc["Status"].isin(["STOCK-OUT", "CRITICAL", "LOW"])] if not sc.empty else pd.DataFrame()
 
+    if ct.get("Unknown items", 0) > 0:
+        st.error(
+            f"⚠ **{ct['Unknown items']} unmapped active code(s)** found in Batch files are missing from Supabase `inv_item_master` and excluded from RM/PM alerts. "
+            "Check **Stock Cover → Unmapped / Unknown Items Audit**."
+        )
     c_chart, c_brief = st.columns([1.85, 1.15], gap="large")
     with c_chart:
         h_l, h_r = st.columns([2.0, 1.8])
@@ -89,8 +94,8 @@ def render_overview(rec: dict, store) -> None:
         st.markdown('<div class="p3-panel-head">2. Packing Materials at Risk</div>', unsafe_allow_html=True)
         if pm_risk.empty: st.success("No packing materials below the Low cover threshold.")
         else:
-            pm_exp = pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Status"]]
-            st.dataframe(decorate_status(pm_exp), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f")}, use_container_width=True, hide_index=True)
+            pm_exp = pm_risk[["Item code", "Item name", "Sub-category", "Total stock", "Daily use", "Cover (days)", "ISO pending", "Suggested order", "Status"]]
+            st.dataframe(decorate_status(pm_exp), column_config={"Total stock": st.column_config.NumberColumn("Stock", format="%,.0f"), "Daily use": st.column_config.NumberColumn("Daily", format="%,.1f"), "Cover (days)": st.column_config.ProgressColumn("Cover (d)", min_value=0, max_value=30, format="%.1f d"), "ISO pending": st.column_config.NumberColumn("ISO Pend", format="%,.0f"), "Suggested order": st.column_config.NumberColumn("Order Qty", format="%,.0f")}, use_container_width=True, hide_index=True)
             _xlsx_btn(pm_exp, "↓ Export PM Risk (.xlsx)", "Packing Materials at Risk", "pm_at_risk.xlsx", "dl_ov_pm", ct["Period"])
 
     st.divider()
@@ -100,7 +105,7 @@ def render_overview(rec: dict, store) -> None:
         rm_ch = ch[ch["Category"] == "RM"].sort_values("Pending", ascending=False).head(10) if not ch.empty else pd.DataFrame()
         if rm_ch.empty: st.success("No pending RM ISO deliveries to chase.")
         else:
-            ch_exp = rm_ch[["Need-by", "Age (days)", "Org", "Description", "Pending", "Order number", "Item status now"]]
+            ch_exp = rm_ch[["Requested on", "Age (days)", "Org", "Description", "Pending", "Order number", "Item status now"]]
             st.dataframe(decorate_status(ch_exp, "Item status now"), column_config={"Pending": st.column_config.NumberColumn("Pending (KG)", format="%,.1f")}, use_container_width=True, hide_index=True)
             _xlsx_btn(ch_exp, "↓ Export Pending ISO (.xlsx)", "Largest Pending RM ISO Lines", "pending_rm_iso.xlsx", "dl_ov_ch", ct["Period"])
     with q4:
@@ -115,7 +120,8 @@ def render_overview(rec: dict, store) -> None:
 def render_stock_cover(sc: pd.DataFrame, unknown_audit: pd.DataFrame | None = None) -> None:
     f1, f2, f3, f4, f5 = st.columns([1.0, 1.3, 1.2, 1.8, 0.9])
     cat_f = f1.multiselect("Category", sorted(sc["Category"].unique().tolist()) if not sc.empty else [], key="sc_cat")
-    sub_f = f2.multiselect("Sub-category", sorted(sc["Sub-category"].unique().tolist()) if not sc.empty else [], key="sc_sub")
+    sub_pool = sc[sc["Category"].isin(cat_f)] if (not sc.empty and cat_f) else sc
+    sub_f = f2.multiselect("Sub-category", sorted(sub_pool["Sub-category"].unique().tolist()) if not sub_pool.empty else [], key="sc_sub")
     st_f = f3.multiselect("Status", sorted(sc["Status"].unique().tolist()) if not sc.empty else [], key="sc_status")
     q = f4.text_input("Search code or description", placeholder="e.g. PP HP, 862121, CTN...", key="sc_q")
     view = sc.copy()
@@ -143,9 +149,13 @@ def render_summary(rec: dict) -> None:
         avail = sorted(raw_rec["need_by"].dropna().dt.date.unique().tolist(), reverse=True)
         d_col, _ = st.columns([1.8, 4.2])
         sel_dt = d_col.selectbox("Selected Date (Daily Receiving Breakdown)", avail, index=0, key="sum_dt")
-        rec["meta"]["selected_date"] = sel_dt
+        if rec["meta"].get("selected_date") != sel_dt:
+            rec["meta"]["selected_date"] = sel_dt
+            if "ws" in st.session_state:
+                st.session_state.ws.xlsx_bytes = None
         sel_ts = pd.Timestamp(sel_dt)
-        st.dataframe(pd.DataFrame([{"RM Sub-category": sub, "Selected Date (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub) & (raw_rec["need_by"] == sel_ts)]["required"].sum()), 2), "MTD Required (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["required"].sum()), 2), "MTD Delivered (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["delivered"].sum()), 2), "MTD Pending (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["pending"].sum()), 2)} for sub in ("Resin / Virgin RM", "MB", "Chips / Crush / Scrap", "Filler")]), use_container_width=True, hide_index=True)
+        mtd_mask = (raw_rec["need_by"].dt.year == sel_ts.year) & (raw_rec["need_by"].dt.month == sel_ts.month) & (raw_rec["need_by"] <= sel_ts)
+        st.dataframe(pd.DataFrame([{"RM Sub-category": sub, "Selected Date (KG)": round(float(raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub) & (raw_rec["need_by"] == sel_ts)]["required"].sum()), 2), "MTD Required (KG)": round(float(raw_rec[mtd_mask & (raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["required"].sum()), 2), "MTD Delivered (KG)": round(float(raw_rec[mtd_mask & (raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["delivered"].sum()), 2), "MTD Pending (KG)": round(float(raw_rec[mtd_mask & (raw_rec["category"] == "RM") & (raw_rec["sub_category"] == sub)]["pending"].sum()), 2)} for sub in ("Resin / Virgin RM", "MB", "Chips / Crush / Scrap", "Filler")]), use_container_width=True, hide_index=True)
 
         day_items = raw_rec[raw_rec["need_by"] == sel_ts].groupby(["item_code", "item_name", "category", "sub_category", "unit"], as_index=False)[["required", "delivered", "pending"]].sum().sort_values("required", ascending=False)
         with st.expander(f"Itemized Receiving on {sel_dt} ({len(day_items)} items, sorted highest to lowest)"):
@@ -212,8 +222,10 @@ def render_summary(rec: dict) -> None:
 def render_chase_list(ch: pd.DataFrame) -> None:
     cf1, cf2, cf3, cf4 = st.columns([1.0, 1.1, 1.3, 1.0])
     org_f = cf1.multiselect("Org", sorted(ch["Org"].unique().tolist()) if not ch.empty else [], key="ch_org")
-    cat_f = cf2.multiselect("Category", sorted(ch["Category"].unique().tolist()) if not ch.empty else [], key="ch_cat")
-    sub_f = cf3.multiselect("Sub-category", sorted(ch["Sub-category"].unique().tolist()) if not ch.empty else [], key="ch_sub")
+    cat_pool = ch[ch["Org"].isin(org_f)] if (not ch.empty and org_f) else ch
+    cat_f = cf2.multiselect("Category", sorted(cat_pool["Category"].unique().tolist()) if not cat_pool.empty else [], key="ch_cat")
+    sub_pool = cat_pool[cat_pool["Category"].isin(cat_f)] if (not cat_pool.empty and cat_f) else cat_pool
+    sub_f = cf3.multiselect("Sub-category", sorted(sub_pool["Sub-category"].unique().tolist()) if not sub_pool.empty else [], key="ch_sub")
     view = ch.copy()
     if org_f: view = view[view["Org"].isin(org_f)]
     if cat_f: view = view[view["Category"].isin(cat_f)]
@@ -311,22 +323,20 @@ def render_triage(store, recompute_fn) -> None:
             },
             hide_index=True, use_container_width=True, key="triage_editor",
         )
-        p_col, b_col = st.columns([2, 1.4])
-        pwd = p_col.text_input("EDIT_PASSWORD", type="password", label_visibility="collapsed", placeholder="Enter EDIT_PASSWORD to save unseen items", key="triage_pwd")
-        if b_col.button("Save Approved & Refresh Analysis", type="primary", use_container_width=True):
+        info_col, b_col = st.columns([2.2, 1.4])
+        info_col.caption("Insert-only: new items can be classified without a password. Existing items cannot be overwritten here.")
+        if b_col.button("Save New Items & Refresh Analysis", type="primary", use_container_width=True):
             approved = edited[edited["approve"]].to_dict("records")
             if not approved:
                 st.warning("Check at least one item under 'Approve' first.")
-            elif not verify_edit_password(pwd):
-                st.error("Invalid EDIT_PASSWORD.")
             else:
                 try:
-                    count = upsert_approved_items(approved)
+                    count = insert_new_items(approved)
                     total = _refresh_after_sync(store, recompute_fn)
-                    st.toast(f"Saved {count} item(s) and refreshed dashboard ({total:,} master items).")
+                    st.toast(f"Inserted {count} new item(s) and refreshed dashboard ({total:,} master items).")
                     st.rerun()
                 except Exception as e:
-                    st.error(f"Upsert failed: {e}")
+                    st.error(f"Insert failed: {e}")
 
     # 2. Live Master Inspector + Password-Gated Inline Editor
     with st.expander(f"Inspect & Edit Live Supabase Master Table ({len(store.master):,} items)", expanded=store.master_unlocked):

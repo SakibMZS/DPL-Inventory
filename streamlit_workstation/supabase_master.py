@@ -141,3 +141,43 @@ def upsert_approved_items(rows: list[dict[str, str]]) -> int:
     r.raise_for_status()
     returned = r.json() if r.text.strip() else payload
     return len(returned)
+def insert_new_items(rows: list[dict[str, str]]) -> int:
+    """Insert-only write for unseen items (never overwrites existing item_code rows)."""
+    url = get_secret("SUPABASE_URL").rstrip("/")
+    key = get_secret("SUPABASE_SERVICE_ROLE_KEY")
+    if not url or not key:
+        raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.")
+
+    errs = validate_master_rows(rows)
+    if errs:
+        raise ValueError(" | ".join(errs[:5]))
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload = [
+        {
+            "item_code": str(r["item_code"]).strip(),
+            "item_name": str(r["item_name"]).strip(),
+            "category": str(r["category"]).strip(),
+            "sub_category": str(r["sub_category"]).strip(),
+            "updated_at": now_iso,
+        }
+        for r in rows
+        if str(r.get("item_code", "")).strip() and str(r.get("item_name", "")).strip()
+    ]
+    if not payload:
+        return 0
+
+    headers = _auth_headers(key, {
+        "Content-Type": "application/json",
+        "Prefer": "resolution=ignore-duplicates,return=representation",
+    })
+    r = requests.post(
+        f"{url}/rest/v1/inv_item_master",
+        params={"on_conflict": "item_code"},
+        headers=headers,
+        json=payload,
+        timeout=30,
+    )
+    r.raise_for_status()
+    returned = r.json() if r.text.strip() else []
+    return len(returned)

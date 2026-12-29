@@ -18,6 +18,8 @@ class ParseResult:
     native_df: pd.DataFrame = field(default_factory=pd.DataFrame)
     native_headers: list[str] = field(default_factory=list)
     footer_rows: list[list[str]] = field(default_factory=list)
+    excluded_test_lines: int = 0
+    excluded_test_qty: float = 0.0
 
 
 def raw_code(val: object) -> str:
@@ -38,8 +40,10 @@ def norm_uom(val: object) -> str:
     s = str(val or "").strip().upper()
     if s in {"KG", "KILOGRAM", "KGS"}:
         return "KG"
-    if s in {"PCS", "PIECES", "PC", "NOS", "SET"}:
+    if s in {"PCS", "PIECES", "PC", "NOS"}:
         return "PCS"
+    if s in {"SET", "SETS"}:
+        return "SET"
     return s or "PCS"
 
 
@@ -215,7 +219,15 @@ def parse_receiving_xlsx(payload: bytes, slot: str) -> ParseResult:
     })
     out = out[out["item_code"] != ""].copy()
     out["has_description"] = ~out["item_name"].apply(is_numeric_only_name)
-    return ParseResult("receiving_xlsx", slot, detected, "", out.reset_index(drop=True), warnings, native_df=native)
+    excl_n, excl_q = 0, 0.0
+    if rem_col:
+        rem_s = native.loc[out.index, rem_col].fillna("").astype(str)
+        is_test = rem_s.str.contains(r"\btest\b", case=False, regex=True)
+        if is_test.any():
+            excl_n = int(is_test.sum())
+            excl_q = float(out.loc[is_test, "required"].sum())
+            out = out[~is_test].copy()
+    return ParseResult("receiving_xlsx", slot, detected, "", out.reset_index(drop=True), warnings, native_df=native, excluded_test_lines=excl_n, excluded_test_qty=excl_q)
 
 
 def extract_master_candidates(results: list[ParseResult]) -> pd.DataFrame:

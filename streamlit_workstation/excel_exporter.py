@@ -141,7 +141,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
                     ws.write_formula(i, 17, _match_key_formula(f"B{er}"), f_hlp, mk)
                     ws.write_formula(i, 18, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$D$2:$D${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, cv)
                     ws.write_formula(i, 19, f'=IF(R{er}="","",IFERROR(INDEX(Item_Master!$E$2:$E${mst_last},MATCH(R{er},Item_Master!$B$2:$B${mst_last},0)),"Unknown"))', f_hlp, sv)
-                    ws.write_formula(i, 20, f'=IF(R{er}="","",IF(OR(UPPER(TRIM(F{er}))="KILOGRAM",UPPER(TRIM(F{er}))="KG"),"KG","PCS"))', f_hlp, un)
+                    ws.write_formula(i, 20, f'=IF(R{er}="","",IF(OR(UPPER(TRIM(F{er}))="KILOGRAM",UPPER(TRIM(F{er}))="KG"),"KG",IF(OR(UPPER(TRIM(F{er}))="SET",UPPER(TRIM(F{er}))="SETS"),"SET","PCS")))', f_hlp, un)
             next_r = len(df_nat) + 2
             for frow in footers:
                 for c, fv in enumerate(frow[:17]):
@@ -238,7 +238,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
         ws_sc.write_formula(r, 12, f"=IF('Control Tower'!$K$5>0,L{er}/'Control Tower'!$K$5,0)", f_num, _num(row[11]))
         ws_sc.write_formula(r, 13, f'=IF(M{er}>0,I{er}/M{er},"")', f_num, "" if pd.isna(row[12]) else _num(row[12]))
         ws_sc.write_formula(r, 14, f'=IF(M{er}>0,(I{er}+J{er}+K{er})/M{er},"")', f_num, "" if pd.isna(row[13]) else _num(row[13]))
-        ws_sc.write_formula(r, 15, f'=IF(AND(M{er}>0,D{er}="RM"),MAX(0,ROUNDUP(\'Control Tower\'!$G$5*M{er}-I{er}-J{er}-K{er},0)),0)', f_int, int(_num(row[14])))
+        ws_sc.write_formula(r, 15, f'=IF(AND(M{er}>0,OR(D{er}="RM",D{er}="PM")),MAX(0,ROUNDUP(\'Control Tower\'!$G$5*M{er}-I{er}-J{er}-K{er},0)),0)', f_int, int(_num(row[14])))
         ws_sc.write_formula(r, 16, f"=SUMIFS(OnHand_P31!$L$3:$L${p31_last},OnHand_P31!$R$3:$R${p31_last},B{er})+SUMIFS(OnHand_PB0!$L$3:$L${pb0_last},OnHand_PB0!$R$3:$R${pb0_last},B{er})", f_num, _num(row[15]))
         ws_sc.write_formula(r, 17, f'=IF(M{er}>0,IF(I{er}<=0,"STOCK-OUT",IF(N{er}<=\'Control Tower\'!$C$5,"CRITICAL",IF(N{er}<=\'Control Tower\'!$E$5,"LOW",IF(N{er}<=\'Control Tower\'!$I$5,"OK","EXCESS")))),IF(I{er}>0,"NO USE",IF(K{er}>0,"ON ORDER","NIL")))', f_code, str(row[16]))
     sc_last = max(4, 3 + len(sc))
@@ -271,7 +271,7 @@ def build_formula_workbook(reconciled: dict[str, object]) -> bytes:
 
     # 6. Chase List
     ws_ch.write(0, 0, "CHASE LIST — Open ISO lines not yet delivered, oldest first", f_title)
-    for c, h in enumerate(["#", "Need-by", "Age (days)", "Org", "Category", "Sub-category", "Item code", "Description", "Required", "Delivered", "Pending", "Order number", "Cause noted", "Item status now"]):
+    for c, h in enumerate(["#", "Requested on", "Age (days)", "Org", "Category", "Sub-category", "Item code", "Description", "Required", "Delivered", "Pending", "Order number", "Cause noted", "Item status now"]):
         ws_ch.write(2, c, h, f_hdr)
     for i, row in enumerate(ch.itertuples(index=False)):
         r = 3 + i; er = r + 1
