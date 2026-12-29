@@ -81,9 +81,15 @@ inject_css(store.dark_mode)
 
 # STAGE 1: INGESTION DECK
 if store.view_mode == "upload" or not store.reconciled:
-    if store.reconciled and st.button("← Back to Active Dashboard"):
-        store.view_mode = "dashboard"
-        st.rerun()
+    u_l, _, u_r = st.columns([2.2, 6.6, 1.2])
+    with u_l:
+        if store.reconciled and st.button("← Back to Active Dashboard"):
+            store.view_mode = "dashboard"
+            st.rerun()
+    with u_r:
+        if st.button("☀ Light" if store.dark_mode else "🌙 Dark", key="up_theme_toggle", use_container_width=True):
+            store.dark_mode = not store.dark_mode
+            st.rerun()
 
     st.markdown(
         '<div class="p3-hero"><div class="p3-hero-tag">RIP-DPL · Plastic-3 Production</div>'
