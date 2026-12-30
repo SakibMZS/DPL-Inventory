@@ -97,7 +97,7 @@ def render_overview(rec: dict, store) -> None:
             f"• RM On-Hand: {ct['RM Stock On Hand (TON)']:.2f} T (BDT {ct['RM Book Value (BDT MN)']:.2f}M) | Pace: {ct['RM Used / Day (TON)']:.2f} T/day ({ct['RM Overall Cover (days)']}d cover)\n"
             f"• RM Alerts: {ct['RM Stock-Out']} stock-out, {ct['RM Critical']} critical, {ct['RM Low']} low — Top: {top_u}\n"
             f"• PM Alerts: {ct['PM Stock-Out']} stock-out, {ct['PM Critical']} critical, {ct['PM Low']} low\n"
-            f"• Open ISO Pending: {ct['RM ISO Pending (TON)']:.2f} T RM ({ct['RM ISO Pending (%)']}%) | {ct['PM ISO Pending (PCS)']:,} PCS PM ({ct['Open Chase Entries']} entries)\n"
+            f"• Open ISO Pending: {ct['RM ISO Pending (TON)']:.2f} T RM ({ct['RM ISO Pending (%)']}%) | {ct['PM ISO Pending (PCS)']:,} PCS PM ({ct['Open Chase Lines']} entries)\n"
             f"• Tied-Up Capital: Idle BDT {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']} items) | Excess BDT {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']} items)"
         )
         st.markdown(f'<div class="p3-brief">{brief.replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
