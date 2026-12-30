@@ -179,7 +179,7 @@ def reconcile_all(
             "Required": open_rv["required"].round(2), "Delivered": open_rv["delivered"].round(2), "Pending": open_rv["pending"].round(2),
             "Order number": open_rv["order_no"], "Cause noted": open_rv["cause"],
             "Item status now": open_rv["item_code"].map(status_by_code).fillna(""),
-            "Action": open_rv["item_code"].map(lambda c: "HOLD / CANCEL" if status_by_code.get(c) == "EXCESS" else ("EXPEDITE" if status_by_code.get(c) in {"STOCK-OUT", "CRITICAL"} else "NORMAL")),
+            "Action": open_rv["item_code"].map(lambda c: "Stop — Excess Stock" if status_by_code.get(c) == "EXCESS" else ("Urgent — Follow Up" if status_by_code.get(c) in {"STOCK-OUT", "CRITICAL"} else "Regular Follow-Up")),
         }).sort_values(["Age (days)", "Pending"], ascending=[False, False]).reset_index(drop=True)
     else:
         chase_list = pd.DataFrame(columns=chase_cols)

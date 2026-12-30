@@ -249,19 +249,22 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
         if not t20b.empty: _xlsx_btn(t20b[["item_code", "item_name", "sub_category", "on_hand_qty"]], "↓ Export PB0 Top 20 (.xlsx)", "On Hand PB0 Top 20 RM", "onhand_pb0_top20.xlsx", "dl_sum_pb0")
 
 def render_chase_list(ch: pd.DataFrame, dark_mode: bool = True) -> None:
-    if not ch.empty:
-        age_df = ch.copy()
-        age_df["Age Bucket"] = pd.cut(age_df["Age (days)"], bins=[-1, 3, 7, 14, 9999], labels=["0–3d", "4–7d", "8–14d", "15d+"])
-        act_col = "Action" if "Action" in age_df.columns else "Item status now"
-        grp = age_df.groupby(["Age Bucket", act_col], observed=False).size().reset_index(name="Lines")
-        st.markdown('<div class="p3-panel-head">Open ISO Aging &amp; Action Mix (Expedite vs. Hold/Cancel)</div>', unsafe_allow_html=True)
-        c_ag = alt.Chart(grp).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
-            x=alt.X("Age Bucket:N", sort=["0–3d", "4–7d", "8–14d", "15d+"], title="Request Age"),
-            y=alt.Y("Lines:Q", title="Open ISO Lines"),
-            color=alt.Color(f"{act_col}:N", scale=alt.Scale(domain=["EXPEDITE", "NORMAL", "HOLD / CANCEL"], range=["#EF4444", "#38BDF8", "#F59E0B"]), legend=alt.Legend(orient="top", title=None)),
-            tooltip=["Age Bucket", act_col, "Lines"],
-        ).properties(height=220)
-        st.altair_chart(style_chart(c_ag, dark_mode), use_container_width=True)
+    if not ch.empty and "Action" in ch.columns:
+        def _act_stats(lbl: str) -> tuple[int, float]:
+            sub = ch[ch["Action"] == lbl]
+            rm_t = float(sub[sub["Category"] == "RM"]["Pending"].sum()) / 1000.0 if not sub.empty else 0.0
+            return int(len(sub)), rm_t
+
+        u_n, u_t = _act_stats("Urgent — Follow Up")
+        r_n, r_t = _act_stats("Regular Follow-Up")
+        s_n, s_t = _act_stats("Stop — Excess Stock")
+
+        cards_html = "".join([
+            kpi_card("Urgent — Follow Up", f"{u_n} lines · {u_t:.2f} T RM", "Stock-out or critical stock; push stores now", "URGENT", "rgba(239,68,68,0.16)", "#EF4444"),
+            kpi_card("Regular Follow-Up", f"{r_n} lines · {r_t:.2f} T RM", "Stock is OK or low; standard delivery", "REGULAR", "rgba(56,189,248,0.16)", "#38BDF8"),
+            kpi_card("Stop — Excess Stock", f"{s_n} lines · {s_t:.2f} T RM", "Already have >90d stock; hold or cancel request", "EXCESS", "rgba(245,158,11,0.16)", "#F59E0B"),
+        ])
+        st.markdown(f'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.8rem;margin-bottom:1rem;">{cards_html}</div>', unsafe_allow_html=True)
     cf1, cf2, cf3, cf4 = st.columns([1.0, 1.1, 1.3, 1.0])
     org_f = cf1.multiselect("Org", sorted(ch["Org"].unique().tolist()) if not ch.empty else [], key="ch_org")
     cat_pool = ch[ch["Org"].isin(org_f)] if (not ch.empty and org_f) else ch
