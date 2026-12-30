@@ -97,7 +97,7 @@ def render_overview(rec: dict, store) -> None:
             f"• RM On-Hand: {ct['RM Stock On Hand (TON)']:.2f} T (BDT {ct['RM Book Value (BDT MN)']:.2f}M) | Pace: {ct['RM Used / Day (TON)']:.2f} T/day ({ct['RM Overall Cover (days)']}d cover)\n"
             f"• RM Alerts: {ct['RM Stock-Out']} stock-out, {ct['RM Critical']} critical, {ct['RM Low']} low — Top: {top_u}\n"
             f"• PM Alerts: {ct['PM Stock-Out']} stock-out, {ct['PM Critical']} critical, {ct['PM Low']} low\n"
-            f"• Open ISO Pending: {ct['RM ISO Pending (TON)']:.2f} T RM ({ct['RM ISO Pending (%)']}%) | {ct['PM ISO Pending (PCS)']:,} PCS PM ({ct['Open Chase Lines']} lines)\n"
+            f"• Open ISO Pending: {ct['RM ISO Pending (TON)']:.2f} T RM ({ct['RM ISO Pending (%)']}%) | {ct['PM ISO Pending (PCS)']:,} PCS PM ({ct['Open Chase Entries']} entries)\n"
             f"• Tied-Up Capital: Idle BDT {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']} items) | Excess BDT {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']} items)"
         )
         st.markdown(f'<div class="p3-brief">{brief.replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
@@ -299,9 +299,9 @@ def render_chase_list(ch: pd.DataFrame, dark_mode: bool = True) -> None:
         s_n, s_t = _act_stats("Stop — Excess Stock")
 
         cards_html = "".join([
-            kpi_card("Urgent — Follow Up", f"{u_n} lines · {u_t:.2f} T RM", "Stock-out or critical stock; push stores now", "URGENT", "rgba(239,68,68,0.16)", "#EF4444"),
-            kpi_card("Regular Follow-Up", f"{r_n} lines · {r_t:.2f} T RM", "Stock is OK or low; standard delivery", "REGULAR", "rgba(56,189,248,0.16)", "#38BDF8"),
-            kpi_card("Stop — Excess Stock", f"{s_n} lines · {s_t:.2f} T RM", "Already have >90d stock; hold or cancel request", "EXCESS", "rgba(245,158,11,0.16)", "#F59E0B"),
+            kpi_card("Urgent — Follow Up", f"{u_n} entries · {u_t:.2f} T RM", "Stock-out or critical stock; push stores now", "URGENT", "rgba(239,68,68,0.16)", "#EF4444"),
+            kpi_card("Regular Follow-Up", f"{r_n} entries · {r_t:.2f} T RM", "Stock is OK or low; standard delivery", "REGULAR", "rgba(56,189,248,0.16)", "#38BDF8"),
+            kpi_card("Stop — Excess Stock", f"{s_n} entries · {s_t:.2f} T RM", "Already have >90d stock; hold or cancel request", "EXCESS", "rgba(245,158,11,0.16)", "#F59E0B"),
         ])
         st.markdown(f'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.8rem;margin-bottom:1rem;">{cards_html}</div>', unsafe_allow_html=True)
     cf1, cf2, cf3, cf4 = st.columns([1.0, 1.1, 1.3, 1.0])
@@ -384,7 +384,7 @@ def render_daily_flow(rec: dict, dark_mode: bool = True) -> None:
     d_net = d_dlv - d_con
 
     day_cards = "".join([
-        kpi_card("RM Required", f"{d_req:,.1f} KG", f"{len(day_rec)} receiving line(s)", sel_day, "rgba(56,189,248,0.14)", "#38BDF8"),
+        kpi_card("RM Required", f"{d_req:,.1f} KG", f"{len(day_rec)} receiving entry(s)", sel_day, "rgba(56,189,248,0.14)", "#38BDF8"),
         kpi_card("RM Delivered", f"{d_dlv:,.1f} KG", "Issued against ISO", "INFLOW", "rgba(16,185,129,0.14)", "#10B981"),
         kpi_card("RM Pending", f"{d_pnd:,.1f} KG", "Open from this date", "PENDING", "rgba(245,158,11,0.14)", "#F59E0B"),
         kpi_card("RM Consumed", f"{d_con:,.1f} KG", f"{len(day_bat)} batch tx(s)", "OUTFLOW", "rgba(249,115,22,0.14)", "#F97316"),
@@ -392,9 +392,9 @@ def render_daily_flow(rec: dict, dark_mode: bool = True) -> None:
     ])
     st.markdown(f'<div class="p3-org-grid">{day_cards}</div>', unsafe_allow_html=True)
 
-    st.markdown(f'<div class="p3-panel-head">Receiving Transactions on {sel_day} ({len(day_rec)} lines)</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="p3-panel-head">Receiving Transactions on {sel_day} ({len(day_rec)} entries)</div>', unsafe_allow_html=True)
     if day_rec.empty:
-        st.info(f"No receiving lines on {sel_day} for the selected filters.")
+        st.info(f"No receiving entries on {sel_day} for the selected filters.")
     else:
         rec_view = day_rec[["org", "category", "sub_category", "item_code", "item_name", "unit", "required", "delivered", "pending", "order_no", "cause"]].rename(columns={
             "org": "Org", "category": "Category", "sub_category": "Sub-category", "item_code": "Item code", "item_name": "Item name",
@@ -403,7 +403,7 @@ def render_daily_flow(rec: dict, dark_mode: bool = True) -> None:
         st.dataframe(rec_view, column_config={"Required": st.column_config.NumberColumn(format="%,.1f"), "Delivered": st.column_config.NumberColumn(format="%,.1f"), "Pending": st.column_config.NumberColumn(format="%,.1f")}, use_container_width=True, hide_index=True)
         _xlsx_btn(rec_view, f"↓ Export {sel_day} Receiving (.xlsx)", f"Receiving Transactions {sel_day}", f"receiving_{sel_day}.xlsx", "dl_df_day_rec")
 
-    st.markdown(f'<div class="p3-panel-head" style="margin-top:0.8rem;">Batch Consumption Transactions on {sel_day} ({len(day_bat)} lines)</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="p3-panel-head" style="margin-top:0.8rem;">Batch Consumption Transactions on {sel_day} ({len(day_bat)} entries)</div>', unsafe_allow_html=True)
     if day_bat.empty:
         st.info(f"No batch WIP Issue / Return transactions on {sel_day} for the selected filters.")
     else:
