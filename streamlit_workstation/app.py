@@ -1,4 +1,6 @@
 from __future__ import annotations
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import hashlib
 from dataclasses import dataclass, field
@@ -208,12 +210,12 @@ with hdr_dc:
         rv_chk = rec.get("raw_receiving", pd.DataFrame())
         mismatch_n = int(((rv_chk["required"] - (rv_chk["delivered"] + rv_chk["pending"])).abs() > 0.05).sum()) if not rv_chk.empty else 0
         st.markdown("**Live Reconciliation Checks**")
-        st.write(f"• Required ≠ Delivered + Pending: **{mismatch_n}** lines")
+        st.write(f"• Required ≠ Delivered + Pending: **{mismatch_n}** entries")
         st.write(f"• RM ISO Pending: **{ct['RM ISO Pending (TON)']:.2f} T** ({ct['RM ISO Pending (%)']}%)")
         st.write(f"• Verified Catalog: **{ct['RM items']} RM · {ct['PM items']} PM**")
         st.write(f"• Unmapped / Unknown Codes: **{ct.get('Unknown items', 0)}** (audited separately)")
         st.write(f"• Supabase Master Synced: **{len(store.master):,}** items")
-        st.write(f"• Excluded Test Lines (Receiving): **{ct.get('Excluded Test Lines', 0)}** ({ct.get('Excluded Test Qty', 0.0):,.1f} qty)")
+        st.write(f"• Excluded Test Entries (Receiving): **{ct.get('Excluded Test Entries', 0)}** ({ct.get('Excluded Test Qty', 0.0):,.1f} qty)")
         st.divider()
         for r in store.parsed:
             st.caption(f"{r.source_type} ({r.detected_org}): {len(r.df):,} active rows")
@@ -246,7 +248,7 @@ with hdr_dl:
         st.download_button(
             "↓ Download Formula Excel (.xlsx)",
             data=store.xlsx_bytes,
-            file_name="Plastic3_Inventory_Workstation.xlsx",
+            file_name=f"P-3 Inventory {datetime.now(ZoneInfo('Asia/Dhaka')).strftime('%d-%m-%y %I-%M%p')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             type="primary",
             use_container_width=True,
@@ -299,7 +301,7 @@ kpi_html = "".join([
     kpi_card("RM Stock On Hand", f"{ct['RM Stock On Hand (TON)']:.2f} T", f"Book value BDT {ct['RM Book Value (BDT MN)']:.2f}M", f"{ct['RM Overall Cover (days)']}d cover", "#ECFDF5", "#047857"),
     kpi_card("RM Daily Consumption", f"{ct['RM Used / Day (TON)']:.2f} T/d", f"Catalog: {ct['RM items']} RM · {ct['PM items']} PM", store.daily_basis, "#EFF6FF", "#1D4ED8"),
     kpi_card("Material Risk Alerts", f"{rm_risk_n} RM · {pm_risk_n} PM", f"RM: {ct['RM Stock-Out']} out, {ct['RM Critical']} crit, {ct['RM Low']} low", "PARTIAL" if store.is_partial else ("URGENT" if rm_risk_n > 0 else "STABLE"), "#FEF2F2" if rm_risk_n > 0 else "#ECFDF5", "#B91C1C" if rm_risk_n > 0 else "#047857"),
-    kpi_card("Open ISO Pending", f"{ct['RM ISO Pending (TON)']:.2f} T", f"PM: {ct['PM ISO Pending (PCS)']:,} pcs · {ct['Open Chase Lines']} lines", f"{ct['RM ISO Pending (%)']}% RM", "#FFF7ED", "#C2410C"),
+    kpi_card("Open ISO Pending", f"{ct['RM ISO Pending (TON)']:.2f} T", f"PM: {ct['PM ISO Pending (PCS)']:,} pcs · {ct['Open Chase Lines']} entries", f"{ct['RM ISO Pending (%)']}% RM", "#FFF7ED", "#C2410C"),
     kpi_card("Tied-Up Capital", f"BDT {ct['Idle Stock Value (BDT MN)'] + ct['Excess Cover (BDT MN)']:.2f}M", f"Idle {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']}) · Excess {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']})", "WORKING CAP", "#F5F3FF", "#6D28D9"),
 ])
 st.markdown(f'<div class="p3-kpi-grid">{kpi_html}</div>', unsafe_allow_html=True)
