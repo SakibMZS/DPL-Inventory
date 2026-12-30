@@ -25,6 +25,25 @@ def _xlsx_btn(df: pd.DataFrame, label: str, title: str, filename: str, key: str,
     )
 
 
+
+def _hbar_labeled(df: pd.DataFrame, x_col: str, y_col: str, color: str, x_title: str, dark_mode: bool, fmt: str = ",.0f") -> alt.LayerChart:
+    d = df.copy()
+    d["_short"] = d[y_col].astype(str).str.slice(0, 32)
+    d["_val_lbl"] = d[x_col].map(lambda v: format(float(v), fmt))
+    order = d["_short"].tolist()
+    max_x = float(d[x_col].max()) * 1.18 if not d.empty else 10.0
+    y_enc = alt.Y("_short:N", sort=order, title=None, axis=alt.Axis(labelOverlap=False))
+    bars = alt.Chart(d).mark_bar(cornerRadiusEnd=5, color=color, size=16).encode(
+        x=alt.X(f"{x_col}:Q", title=x_title, scale=alt.Scale(domain=[0, max(max_x, 1.0)])),
+        y=y_enc,
+        tooltip=[y_col, alt.Tooltip(f"{x_col}:Q", format=fmt)],
+    )
+    lbls = alt.Chart(d).mark_text(align="left", dx=6, fontSize=11, fontWeight="bold", color="#E2E8F0" if dark_mode else "#1E293B").encode(
+        x=alt.X(f"{x_col}:Q"), y=y_enc, text="_val_lbl:N",
+    )
+    return style_chart((bars + lbls).properties(height=max(280, len(d) * 28)), dark_mode)
+
+
 def render_overview(rec: dict, store) -> None:
     dm = getattr(store, "dark_mode", True)
     ct, sc = rec["control_tower"], rec["stock_cover"]
@@ -92,11 +111,14 @@ def render_overview(rec: dict, store) -> None:
     st.divider()
     g2, g3 = st.columns([1.05, 1.25], gap="large")
     with g2:
-        st.markdown('<div class="p3-panel-head">2. P31 vs. PB0 Imbalance — Org Transfer Radar</div>', unsafe_allow_html=True)
-        if org_imb.empty:
-            st.success("No single-org RM shortages with surplus in the opposite org.")
+        t_l, t_r = st.columns([2.2, 1.0])
+        t_l.markdown('<div class="p3-panel-head">2. P31 vs. PB0 Imbalance — Transfer Radar</div>', unsafe_allow_html=True)
+        imb_cat = t_r.radio("Transfer Cat", ["RM", "PM"], horizontal=True, label_visibility="collapsed", key="ov_imb_cat")
+        org_imb_f = org_imb[org_imb["Category"] == imb_cat] if (not org_imb.empty and "Category" in org_imb.columns) else org_imb
+        if org_imb_f.empty:
+            st.success(f"No single-org {imb_cat} shortages with surplus in the opposite org.")
         else:
-            imb_top = org_imb.head(8).copy()
+            imb_top = org_imb_f.head(8).copy()
             imb_top["Short name"] = imb_top["Item name"].str.slice(0, 26)
             melted_imb = imb_top.melt(id_vars=["Short name", "Item name", "Suggestion"], value_vars=["Stock P31 (KG)", "Stock PB0 (KG)"], var_name="Org", value_name="KG")
             c_imb = alt.Chart(melted_imb).mark_bar(cornerRadiusEnd=4).encode(
@@ -107,8 +129,8 @@ def render_overview(rec: dict, store) -> None:
                 tooltip=["Item name", "Org", alt.Tooltip("KG:Q", format=",.1f"), "Suggestion"],
             ).properties(height=270)
             st.altair_chart(style_chart(c_imb, dm), use_container_width=True)
-            with st.expander(f"View {len(org_imb)} Org Transfer Opportunity(s)"):
-                st.dataframe(org_imb, use_container_width=True, hide_index=True)
+            with st.expander(f"View {len(org_imb_f)} Org Transfer Opportunity(s)"):
+                st.dataframe(org_imb_f, use_container_width=True, hide_index=True)
 
     with g3:
         st.markdown('<div class="p3-panel-head">3. RM Risk &amp; Capital Matrix (Cover vs. Daily Burn)</div>', unsafe_allow_html=True)
@@ -194,7 +216,7 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
             t12 = raw_rec[raw_rec["category"] == "RM"].groupby(["item_code", "item_name", "sub_category"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(12)
             if not t12.empty:
                 t12["short"] = t12["item_name"].str.slice(0, 32)
-                st.altair_chart(style_chart(alt.Chart(t12).mark_bar(cornerRadiusEnd=4, color="#2563EB").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), dark_mode), use_container_width=True)
+                st.altair_chart(_hbar_labeled(t12, "required", "short", "#3B82F6", "Required (KG)", dark_mode), use_container_width=True)
                 st.dataframe(t12[["item_code", "item_name", "sub_category", "required"]], use_container_width=True, hide_index=True)
                 _xlsx_btn(t12[["item_code", "item_name", "sub_category", "required"]], "↓ Export Top 12 RM (.xlsx)", "Top 12 Receiving RM Items", "top12_rm_receiving.xlsx", "dl_sum_t12")
         with c2:
@@ -202,7 +224,7 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
             t10 = raw_rec[(raw_rec["category"] == "RM") & (raw_rec["sub_category"] == "MB")].groupby(["item_code", "item_name"], as_index=False)["required"].sum().sort_values("required", ascending=False).head(10)
             if not t10.empty:
                 t10["short"] = t10["item_name"].str.slice(0, 32)
-                st.altair_chart(style_chart(alt.Chart(t10).mark_bar(cornerRadiusEnd=4, color="#7C3AED").encode(x=alt.X("required:Q", title="Required (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", alt.Tooltip("required:Q", format=",.1f")]).properties(height=300), dark_mode), use_container_width=True)
+                st.altair_chart(_hbar_labeled(t10, "required", "short", "#8B5CF6", "Required (KG)", dark_mode), use_container_width=True)
                 st.dataframe(t10[["item_code", "item_name", "required"]], use_container_width=True, hide_index=True)
                 _xlsx_btn(t10[["item_code", "item_name", "required"]], "↓ Export Top 10 MB (.xlsx)", "Top 10 Master Batch Receiving", "top10_mb_receiving.xlsx", "dl_sum_t10")
 
@@ -220,6 +242,23 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
         {"Metric": "PB0-161-PF Carton (Pcs)", "UOM": "Pcs", "On Hand": round(pb0_ctn, 2)},
         {"Metric": "PB0-161-PF Poly (KG)", "UOM": "KG", "On Hand": round(pb0_poly, 2)},
     ])
+    sc_pm = rec.get("stock_cover", pd.DataFrame())
+    if not sc_pm.empty:
+        pm_only = sc_pm[sc_pm["Category"] == "PM"].copy()
+        if "Unit" in pm_only.columns:
+            pm_only = pm_only[pm_only["Unit"] == "PCS"]
+        pm_p31 = pm_only[pm_only["Stock P31"] > 0].sort_values("Stock P31", ascending=False).head(15)
+        pm_pb0 = pm_only[pm_only["Stock PB0"] > 0].sort_values("Stock PB0", ascending=False).head(15)
+        pc1, pc2 = st.columns(2, gap="large")
+        with pc1:
+            st.markdown('<div class="p3-panel-head">On Hand P31 — Top 15 PM Items (PCS)</div>', unsafe_allow_html=True)
+            if pm_p31.empty: st.info("No P31 PM (PCS) stock on hand.")
+            else: st.altair_chart(_hbar_labeled(pm_p31, "Stock P31", "Item name", "#38BDF8", "On Hand (PCS)", dark_mode), use_container_width=True)
+        with pc2:
+            st.markdown('<div class="p3-panel-head">On Hand PB0 — Top 15 PM Items (PCS)</div>', unsafe_allow_html=True)
+            if pm_pb0.empty: st.info("No PB0 PM (PCS) stock on hand.")
+            else: st.altair_chart(_hbar_labeled(pm_pb0, "Stock PB0", "Item name", "#F59E0B", "On Hand (PCS)", dark_mode), use_container_width=True)
+
     org_cards = "".join([
         kpi_card("P31 Export RM", f"{p31_rm_t:,.2f} T", "On-Hand KG / 1,000", "P31", "rgba(56,189,248,0.14)", "#38BDF8"),
         kpi_card("PB0 Domestic RM", f"{pb0_rm_t:,.2f} T", "On-Hand KG / 1,000", "PB0", "rgba(245,158,11,0.14)", "#F59E0B"),
@@ -236,7 +275,7 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
         t20 = raw_p31[(raw_p31["category"] == "RM") & (raw_p31["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_p31.empty else pd.DataFrame()
         if not t20.empty:
             t20["short"] = t20["item_name"].str.slice(0, 30)
-            st.altair_chart(style_chart(alt.Chart(t20).mark_bar(cornerRadiusEnd=4, color="#059669").encode(x=alt.X("on_hand_qty:Q", title="On Hand (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("on_hand_qty:Q", format=",.2f")]).properties(height=380), dark_mode), use_container_width=True)
+            st.altair_chart(_hbar_labeled(t20, "on_hand_qty", "short", "#10B981", "On Hand (KG)", dark_mode), use_container_width=True)
         st.dataframe(t20[["item_code", "item_name", "sub_category", "on_hand_qty"]] if not t20.empty else t20, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
         if not t20.empty: _xlsx_btn(t20[["item_code", "item_name", "sub_category", "on_hand_qty"]], "↓ Export P31 Top 20 (.xlsx)", "On Hand P31 Top 20 RM", "onhand_p31_top20.xlsx", "dl_sum_p31")
     with oh2:
@@ -244,7 +283,7 @@ def render_summary(rec: dict, dark_mode: bool = True) -> None:
         t20b = raw_pb0[(raw_pb0["category"] == "RM") & (raw_pb0["unit"] == "KG")].groupby(["item_code", "item_name", "sub_category"], as_index=False)["on_hand_qty"].sum().sort_values("on_hand_qty", ascending=False).head(20) if not raw_pb0.empty else pd.DataFrame()
         if not t20b.empty:
             t20b["short"] = t20b["item_name"].str.slice(0, 30)
-            st.altair_chart(style_chart(alt.Chart(t20b).mark_bar(cornerRadiusEnd=4, color="#0D9488").encode(x=alt.X("on_hand_qty:Q", title="On Hand (KG)"), y=alt.Y("short:N", sort="-x", title=None), tooltip=["item_code", "item_name", "sub_category", alt.Tooltip("on_hand_qty:Q", format=",.2f")]).properties(height=380), dark_mode), use_container_width=True)
+            st.altair_chart(_hbar_labeled(t20b, "on_hand_qty", "short", "#14B8A6", "On Hand (KG)", dark_mode), use_container_width=True)
         st.dataframe(t20b[["item_code", "item_name", "sub_category", "on_hand_qty"]] if not t20b.empty else t20b, column_config={"on_hand_qty": st.column_config.NumberColumn("On Hand (KG)", format="%,.2f")}, use_container_width=True, hide_index=True)
         if not t20b.empty: _xlsx_btn(t20b[["item_code", "item_name", "sub_category", "on_hand_qty"]], "↓ Export PB0 Top 20 (.xlsx)", "On Hand PB0 Top 20 RM", "onhand_pb0_top20.xlsx", "dl_sum_pb0")
 

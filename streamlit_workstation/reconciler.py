@@ -257,7 +257,7 @@ def reconcile_all(
     org_imb_rows = []
     if not use_b.empty and not stock_cover.empty:
         org_use = use_b.groupby(["item_code", "org"])["tx_qty"].sum()
-        for _, r in stock_cover[stock_cover["Category"] == "RM"].iterrows():
+        for _, r in stock_cover[stock_cover["Category"].isin(["RM", "PM"])].iterrows():
             c = r["Item code"]
             u_p31 = max(0.0, -float(org_use.get((c, "P31"), 0.0))) / period_days
             u_pb0 = max(0.0, -float(org_use.get((c, "PB0"), 0.0))) / period_days
@@ -265,9 +265,9 @@ def reconcile_all(
             c_p31 = (s_p31 / u_p31) if u_p31 > 0 else 999.0
             c_pb0 = (s_pb0 / u_pb0) if u_pb0 > 0 else 999.0
             if u_pb0 > 0 and c_pb0 <= critical_days and s_p31 > u_pb0 * 7:
-                org_imb_rows.append({"Item code": c, "Item name": r["Item name"], "Starving Org": "PB0", "Cover (d)": round(c_pb0, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Stock P31 (KG)": round(s_p31, 1), "Daily PB0 (KG)": round(u_pb0, 1), "Suggestion": f"Transfer from P31 → PB0"})
+                org_imb_rows.append({"Category": r["Category"], "Item code": c, "Item name": r["Item name"], "Starving Org": "PB0", "Cover (d)": round(c_pb0, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Stock P31 (KG)": round(s_p31, 1), "Daily PB0 (KG)": round(u_pb0, 1), "Suggestion": f"Transfer from P31 → PB0"})
             elif u_p31 > 0 and c_p31 <= critical_days and s_pb0 > u_p31 * 7:
-                org_imb_rows.append({"Item code": c, "Item name": r["Item name"], "Starving Org": "P31", "Cover (d)": round(c_p31, 1), "Stock P31 (KG)": round(s_p31, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Daily P31 (KG)": round(u_p31, 1), "Suggestion": f"Transfer from PB0 → P31"})
+                org_imb_rows.append({"Category": r["Category"], "Item code": c, "Item name": r["Item name"], "Starving Org": "P31", "Cover (d)": round(c_p31, 1), "Stock P31 (KG)": round(s_p31, 1), "Stock PB0 (KG)": round(s_pb0, 1), "Daily P31 (KG)": round(u_p31, 1), "Suggestion": f"Transfer from PB0 → P31"})
     org_imbalance = pd.DataFrame(org_imb_rows).sort_values("Cover (d)").reset_index(drop=True) if org_imb_rows else pd.DataFrame()
 
     return {

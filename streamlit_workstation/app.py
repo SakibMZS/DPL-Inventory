@@ -290,7 +290,7 @@ if store.is_partial:
 for w in store.warnings: st.warning(w)
 if not store.candidates.empty:
     st.warning(
-        f"⚠ **{len(store.candidates)} new item(s) detected** — open the **Master Triage ({len(store.candidates)})** tab to classify them (no password required for new items)."
+        f"⚠ **{len(store.candidates)} new item(s) detected** — open the **Item Master ({len(store.candidates)})** tab to classify them (no password required for new items)."
     )
 
 rm_risk_n = ct["RM Stock-Out"] + ct["RM Critical"]
@@ -304,8 +304,8 @@ kpi_html = "".join([
 ])
 st.markdown(f'<div class="p3-kpi-grid">{kpi_html}</div>', unsafe_allow_html=True)
 
-triage_lbl = f"Master Triage ({len(store.candidates)})" if not store.candidates.empty else "Master Triage"
-tabs = st.tabs(["Overview", "Stock Cover", "Summary", "Chase List", "Daily Flow", "Working Capital", triage_lbl])
+triage_lbl = f"Item Master ({len(store.candidates)})" if not store.candidates.empty else "Item Master"
+tabs = st.tabs(["Overview", "Stock Cover", "Summary", "Open Orders", "Daily Flow", "Working Capital", triage_lbl])
 with tabs[0]: render_overview(rec, store)
 with tabs[1]: render_stock_cover(rec["stock_cover"], rec.get("unknown_audit"))
 with tabs[2]: render_summary(rec, store.dark_mode)
