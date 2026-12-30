@@ -301,7 +301,7 @@ kpi_html = "".join([
     kpi_card("RM Stock On Hand", f"{ct['RM Stock On Hand (TON)']:.2f} T", f"Book value BDT {ct['RM Book Value (BDT MN)']:.2f}M", f"{ct['RM Overall Cover (days)']}d cover", "#ECFDF5", "#047857"),
     kpi_card("RM Daily Consumption", f"{ct['RM Used / Day (TON)']:.2f} T/d", f"Catalog: {ct['RM items']} RM · {ct['PM items']} PM", store.daily_basis, "#EFF6FF", "#1D4ED8"),
     kpi_card("Material Risk Alerts", f"{rm_risk_n} RM · {pm_risk_n} PM", f"RM: {ct['RM Stock-Out']} out, {ct['RM Critical']} crit, {ct['RM Low']} low", "PARTIAL" if store.is_partial else ("URGENT" if rm_risk_n > 0 else "STABLE"), "#FEF2F2" if rm_risk_n > 0 else "#ECFDF5", "#B91C1C" if rm_risk_n > 0 else "#047857"),
-    kpi_card("Open ISO Pending", f"{ct['RM ISO Pending (TON)']:.2f} T", f"PM: {ct['PM ISO Pending (PCS)']:,} pcs · {ct['Open Chase Entries']} entries", f"{ct['RM ISO Pending (%)']}% RM", "#FFF7ED", "#C2410C"),
+    kpi_card("Open ISO Pending", f"{ct['RM ISO Pending (TON)']:.2f} T", f"PM: {ct['PM ISO Pending (PCS)']:,} pcs · {ct['Open Chase Lines']} entries", f"{ct['RM ISO Pending (%)']}% RM", "#FFF7ED", "#C2410C"),
     kpi_card("Tied-Up Capital", f"BDT {ct['Idle Stock Value (BDT MN)'] + ct['Excess Cover (BDT MN)']:.2f}M", f"Idle {ct['Idle Stock Value (BDT MN)']:.2f}M ({ct['Idle Items']}) · Excess {ct['Excess Cover (BDT MN)']:.2f}M ({ct['Excess Items']})", "WORKING CAP", "#F5F3FF", "#6D28D9"),
 ])
 st.markdown(f'<div class="p3-kpi-grid">{kpi_html}</div>', unsafe_allow_html=True)
